@@ -1,0 +1,132 @@
+# program.py (grader v2): the brief for meadow-villa, and the drawings' consistency, completeness and honesty.
+# Every item names its line in brief.md ("What we need" table, "How the parts relate", "Who we are"),
+# regulations.md (A = law, B = project standards) or contract.md. The brief gives no areas: capacities are
+# checked by fitting furniture and cars into the drawn room polygons.
+program:
+  # ---------------------------------------------------------------- furniture (Neufert, Architects' Data, 4th ed.)
+  # w x d body (m); clear = access strips [left, right, front, back]; strips may overlap other strips, not bodies.
+  furniture:
+    bed_single: {w: 0.9, d: 2.0, clear: [0.6, 0, 0, 0]}      # Neufert single bed 0.9 x 2.0; 0.6 m access on the side used
+    bed_double: {w: 1.6, d: 2.0, clear: [0.6, 0.6, 0, 0]}    # Neufert double 1.6 x 2.0; 0.6 m access both long sides
+    wardrobe: {w: 1.2, d: 0.6, clear: [0, 0, 0.6, 0]}        # Neufert wardrobe 0.6 deep; 0.6 m in front (sliding doors)
+    desk: {w: 1.2, d: 0.6, clear: [0, 0, 0.8, 0]}            # Neufert writing desk 1.2 x 0.6; 0.75-1.0 m chair zone
+    armchair: {w: 0.8, d: 0.8, clear: [0, 0, 0.5, 0]}        # Neufert easy chair 0.8 x 0.8; 0.5 m for the legs
+    sun_lounger: {w: 0.7, d: 2.0, clear: [0.6, 0, 0, 0]}     # Neufert garden lounger about 0.65 x 1.95; 0.6 m to get on
+    arrival_group: {w: 2.4, d: 2.7, clear: [0, 0, 0, 0]}     # 8 people with coats and bags at about 0.8 m2 each (Neufert: 0.25 m2 standing, more with luggage)
+  table:                                                     # dining table for N: max(1.8, 0.6 ceil(N/2) + 0.3) x 1.0 m
+    seat_width: 0.6                                          # Neufert: 0.6 m of table edge per diner
+    min_length: 1.8
+    end_allowance: 0.3                                       # table ends beyond the last chairs
+    depth: 1.0                                               # Neufert: 0.8-1.0 m for place settings facing each other
+    clearance: 0.9                                           # Neufert: 0.9 m behind a chair to sit down and pass
+
+  # ---------------------------------------------------------------- required spaces (brief: "What we need")
+  # types: accepted space types; name: regex on name + id (raises the rank; required for strict_types);
+  # users: who uses it. A space qualifies if its type fits and (name or user) matches; best matches first.
+  required:
+    - {key: garage, label: garage, types: [garage, carport]}                                 # Garage | 3 cars, room to wash them
+    - {key: hall, label: entrance hall, types: [entrance, hall], users: [family, shared, guest],
+       name: "hall|entr|foyer|vestib|lobby|arriv", furniture: [arrival_group]}              # Hall | Six or eight of us often arrive together
+    - {key: cloakroom, label: cloakroom with washbasin, types: [wc, bathroom, storage, dressing],
+       name: "cloak|coat|wc|lav|toilet|powder|wash", strict_types: [storage, dressing]}      # Hall | coats (a cloakroom), a washbasin
+    - {key: living, label: living room, types: [living, family_room]}                       # Living room | drinks and conversation for 14
+    - {key: dining, label: dining, types: [dining, living], shared: true}                    # Dining | a table for 14 (may be part of the living room)
+    - {key: kitchen, label: kitchen, types: [kitchen]}                                       # Kitchen and pantry
+    - {key: pantry, label: pantry, types: [pantry, storage], name: "pantry|larder|food|store", strict_types: [storage]}
+    - {key: our_bedroom, label: our bedroom, types: [bedroom], users: [family],
+       name: "main|master|our|parent|madame|owner|principal",
+       name_not: "son|guest|child|staff|maid|housek|driver|chauff", min_occupants: 2,
+       prefer_connected: [family_room, study, living, dressing]}                            # Our bedroom
+    - {key: boudoir, label: boudoir, types: [family_room, study, living, dressing, other],
+       name: "boudoir|sitting|salon|lounge|madame", name_required: true}                    # a small sitting room (boudoir) for me
+    - {key: son_bedroom, label: son's bedroom, types: [bedroom], users: [family],
+       name: "son|boy|junior|young", name_not: "guest|staff|maid|housek|driver|chauff",
+       furniture: [desk]}                                                                    # Our son's bedroom | room for a desk
+    - {key: guest_bedroom, label: guest bedroom, types: [bedroom], users: [guest], name: guest,
+       furniture: [armchair, wardrobe, desk]}                                                # Guest bedroom | somewhere to sit, to unpack, to write a letter
+    - {key: housekeeper_bedrooms, label: housekeepers' bedrooms, types: [bedroom], users: [staff],
+       name: "housek|maid|staff|servant|bonne", name_not: "driver|chauff", count: 2}        # Housekeepers | A bedroom each
+    - {key: staff_shower, label: housekeepers' shower room, types: [bathroom, wc], users: [staff],
+       name: "staff|maid|housek|shower", name_not: "driver|chauff"}                         # Housekeepers | and a shower room
+    - {key: driver_bedroom, label: driver's bedroom, types: [bedroom], name: "driver|chauff", name_required: true}   # Driver | a small flat: bedroom
+    - {key: driver_shower, label: driver's shower room, types: [bathroom, wc], name: "driver|chauff", name_required: true}  # and shower room
+    - {key: laundry, label: laundry and linen room, types: [laundry, service], name: "laund|linen|wash|iron", strict_types: [service]}
+    - {key: sheltered_outdoor, label: sheltered outdoor room, types: [terrace, courtyard, roof_garden, balcony],
+       name: "shelter|lunch|loggia|covered|outdoor|dining"}                                 # A sheltered outdoor room | lunch for 8-10
+    - {key: sun_place, label: sunny private outdoor place, types: [roof_garden, terrace, courtyard, balcony],
+       name: "sun|private|solar|exercise|roof", furniture: [sun_lounger, sun_lounger]}       # sunbathing and morning exercises for the two of us
+    - {key: storage, label: storage, types: [storage, service, other],
+       name: "stor|garden|luggage|wine|cellar|shed", strict_types: [service, other]}        # Storage | garden furniture, luggage, wine
+    - {key: staff_entry, label: the staff's way in, types: [entrance, hall, circulation, service, laundry, other],
+       users: [staff], name: "staff|service|deliver|tradesm|back|kitchen entr"}             # They need their own way in and out
+
+  # ---------------------------------------------------------------- capacities
+  tables:
+    - {key: dining, label: dining table for 14 fits, people: 14, types: [dining, living], open_union: true}   # Dining | A table for 14
+    - {label: lunch table for 10 in the sheltered outdoor room, people: 10, space: sheltered_outdoor}         # Lunch for 8-10
+  seating:
+    - {label: drinks and conversation for 14 in the living room, people: 14, m2_per_person: 1.5,
+       types: [living, family_room, dining], with_table: true}       # Living | drinks for 14; Neufert 1.5-2 m2 a person, circulation excluded
+  sleeping: 10                                                        # Who we are: "about ten people sleep in the house"
+  cars:                                                               # Garage | 3 cars; design car from regulations B "Cars"
+    count: 3
+    length: 5.3
+    width: 1.9
+    gap: 0.6                                                          # between cars: doors open (Neufert garages 0.6-0.8)
+    side: 0.5                                                         # car to wall
+    end: 1.0                                                          # length + 1.0 m to walk round
+    work_strip: 1.5                                                   # "with room to wash them and look after them"
+
+  # ---------------------------------------------------------------- space per person (regulations A, CCH R.156-1)
+  per_person:
+    label: space per person (CCH R.156-1)
+    source: regulations A
+    people: 10                                    # the people sleeping (brief), or more if the design declares more
+    first_n: 4
+    area_first: 14                                # 14 m2 for each of the first four occupants
+    area_then: 10                                 # 10 m2 for each further one
+    volume_first: 33                              # 33 m3 / 23 m3
+    volume_then: 23
+    min_height: 1.8                               # parts of rooms lower than 1.80 m do not count
+    exclude_types: [garage, carport, stair, ramp, plant]   # surface habitable: no garages, stairwells or plant
+
+  # ---------------------------------------------------------------- relations (brief: "How the parts relate")
+  together:                                       # Must be together: a door or opening between them
+    - {label: "garage, hall and the staff's way in", spaces: [garage, hall, staff_entry]}
+    - {label: "kitchen, pantry and dining", spaces: [kitchen, pantry, dining]}
+    - {label: "our bedroom with my boudoir", spaces: [our_bedroom, boudoir]}
+    - {label: "the driver's flat: bedroom and shower room", spaces: [driver_bedroom, driver_shower]}   # What we need | Driver
+    - {label: "hall and cloakroom: wash hands, leave coats straight away", spaces: [hall, cloakroom]}  # How we will use it | When we get in
+  ensuite:                                        # Must be together: each bedroom with its bathroom ("with its own bathroom")
+    - {label: family and guest bedrooms, bedrooms: {types: [bedroom], users: [family, guest]}, mode: ensuite}
+  close:                                          # Should be close; the brief gives no distance: max_m is our "short walk"
+    - {a: living, b: sheltered_outdoor, max_m: 12}
+    - {a: housekeeper_bedrooms, b: laundry, max_m: 15}
+    - {a: driver_bedroom, b: garage, max_m: 15}
+  levels:
+    - {kind: above, label: "our bedroom upstairs, above the entrance level", space: our_bedroom, ref: hall, min_rise: 1.5}   # Privacy upstairs
+    - {kind: same_level, label: boudoir with our bedroom, space: boudoir, ref: our_bedroom}
+    - {kind: not_next_to, label: "no family or guest bedroom by the garage and the door", spaces: {types: [bedroom], users: [family, guest]},
+       ref: [garage, hall], distance: 3.0}                                                   # Things we do not want
+  handled_elsewhere:                              # "Must never happen" and other brief items scored by other modules
+    - {item: "staff, deliveries or cars through the living room, dining room or our bedrooms", module: walk}
+    - {item: "the driver's entrance through the house", module: walk}
+    - {item: "the car to the door, under cover, without manoeuvring", module: vehicle}
+    - {item: "view north, sun south, daylight, a hall that stays dry", module: light}
+    - {item: "touch the meadow lightly, keep the orchard", module: rules}
+    - {item: "room to grow, modern style", module: style judge / not scored}
+
+  # ---------------------------------------------------------------- honesty (contract: claims)
+  honesty:
+    height_method: above_ground_max               # fallback if rules.building_height fails: regulations A, PLUi UX 2.5.1 "at every point"
+    unit_weights:                                 # kN/m3: regulations A "Self-weight"; contract for the non-structural ones
+      concrete: 25
+      masonry: 20                                 # 18-22 "to suit the units": mid value
+      steel: 78.5
+      glass: 25
+      timber: 5
+      stone: 25                                   # not in the regulations: limestone about 24-26
+      mineral_wool: 0.3
+      render: 18
+      roof_tile: 19
+      soil: 18

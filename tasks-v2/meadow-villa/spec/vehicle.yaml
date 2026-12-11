@@ -1,0 +1,32 @@
+# vehicle.py (grader v2): cars for meadow-villa. Hybrid A* with the design car from the site access to the garage.
+vehicle:
+  source: regulations B                 # "Cars" row of Part B
+  car:
+    length: 5.3                         # regulations B: design car 5.3 m long
+    width: 1.9                          #   1.9 m wide
+    turning_circle: 12.0                #   12.0 m turning circle (kerb to kerb); rear-axle radius taken as 12/2 - 1.9/2
+    rear_overhang: 0.22                 # rear axle about 1.15 m from the bumper (typical large saloon; not in the documents)
+    margin: 0.10                        # body clearance kept to walls and posts
+  reverse: false                        # regulations B: "without reversing"; brief: "without manoeuvring"
+  access: [gate]                        # site_report: the lane reaches the parcel at the gate (80, 0)
+  drive_area: survey                    # site_report: only the survey area concerns the house
+  street: false
+  cars: 3                               # brief: Garage | 3 cars (used when a garage does not declare its cars)
+  types: [garage, carport]
+  gap: 0.6                              # bays as in program.cars: 0.6 m between cars, 0.5 m to the walls, length + 1.0 m
+  side: 0.5
+  end: 1.0
+  others_parked: false                  # the regulation asks each car to reach the garage and leave
+  max_slope: 0.15                       # a drive steeper than about 15% (over a 2 m baseline) is not drivable
+  max_step: 0.15                        # kerb a car can mount slowly
+  clear_height: 2.2                     # cars pass under the building where the clear height is at least 2.2 m
+  tree_clearance: 0.3                   # trunk radius + 0.3 m (site.json trees: the orchard)
+  obstacle_features: [cottage, woods]   # site.json features: the gardener's cottage, the woods
+  arrival:                              # brief: "The driver drops us at the door and then puts the car away";
+    source: brief                       #   "The car to the door, under cover when it rains, without manoeuvring"
+    types: [entrance, hall]
+    within_m: 3.0                       # stop with the car door within 3 m of the entrance door
+  cell: 0.25
+  headings: 72
+  time_budget_s: 100                    # the module's budget on 1 CPU
+  search_cap_s: 25

@@ -1,0 +1,2 @@
+openai/gpt-6.2-sol
+openai/gpt-6.2-astra

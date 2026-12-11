@@ -1,0 +1,20 @@
+{
+  "name": "Wooded ravine site",
+  "units": "m",
+  "crs": "local site grid: x = east, y = north, z = elevation; z = 0 is the top of the rock ledge on the north bank",
+  "boundary": [[0, 0], [80, 0], [80, 70], [0, 70]],
+  "zones": {
+    "buildable": [[18, 34], [62, 34], [62, 56], [18, 56]],
+    "stream": [[0, 24], [80, 24], [80, 34], [0, 34]]
+  },
+  "terrain": [
+    {"zone": "north bank rock ledge (buildable)", "z": 0.0},
+    {"zone": "hillside north of y = 56, rising to z = +8 at y = 70", "z": "0 to 8"},
+    {"zone": "stream, upstream of the falls (x < 46): water surface", "z": -3.0},
+    {"zone": "stream, downstream of the falls (x > 46): water surface", "z": -9.0},
+    {"zone": "south bank (y < 24)", "z": -2.0}
+  ],
+  "access": {"point": [20, 70], "note": "gravel drive arrives from the hill road at the north-west corner"},
+  "views": "the best view is south-east, down the stream towards the falls",
+  "north": [0, 1]
+}

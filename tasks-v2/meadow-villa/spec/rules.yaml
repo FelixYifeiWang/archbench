@@ -1,0 +1,78 @@
+# rules.py (grader v2): planning and site rules, envelope and roofs for meadow-villa (Poissy, PLUi zone UX).
+# Each limit names its clause in regulations.md (A = law, B = project standards), site_report.md or brief.md.
+# Scores fall linearly from 1 at the limit to 0 at `zero_at*`.
+rules:
+  within:
+    name: within the survey area
+    source: site
+    boundary: survey_area         # site_report: "Only the area of site.json concerns the house"
+    min_fraction: 0.995
+    zero_at: 0.90
+    tolerance_m: 0.10
+  height:
+    name: height above natural ground (PLUi UX 2.5.1)
+    source: regulations A
+    method: above_ground_grid     # "at most 15 m at every point, from the natural ground before the works to the top"
+    max_m: 15.0                   # PLUi UX art. 2.5.1
+    exempt_m: 1.0                 # general rules §2.5.3.2: chimneys and technical equipment up to 1 m not counted
+    grid_m: 0.5
+    zero_at_m: 16.5
+  footprint:
+    name: emprise au sol (PLUi UX 2.2)
+    source: regulations A
+    plot_area_m2: 70000           # site_report: the parcel is 7 ha
+    max_fraction: 0.70            # UX art. 2.2: vertical projection of every part, overhanging floors included
+    zero_at: 0.75
+    eaves_excluded_m: 0           # the regulation excludes nothing
+    weight: 0.25                  # on 7 ha this rarely binds
+  open_soil:
+    name: pleine terre (PLUi UX 3)
+    source: regulations A
+    plot_area_m2: 70000
+    min_fraction: 0.15            # UX art. 3: at least 15% of the plot stays open soil
+    zero_at: 0.10
+    weight: 0.25
+  fences:
+    name: fences at most 2 m (PLUi)
+    source: regulations A
+    max_height_m: 2.0             # Part A planning: fences at most 2 m high
+    weight: 0.25
+  trees:
+    name: orchard trees kept
+    source: brief
+    clearance_m: 1.0              # brief priority 3 "keep the orchard trees"; site_report: 24 fruit trees
+    below_crown: false            # no building footprint (any height) within trunk radius + 1 m
+    paving_over_trunk: true       # the drive and paving not over trunks
+  meadow_touch:
+    name: touch the meadow lightly
+    source: brief
+    full_m2: 1200                 # brief priority 3: "don't cover the hill in buildings and paving"; footprint + paving
+    zero_m2: 3000
+  parking:
+    name: parking spaces (general rules 5.2)
+    source: regulations A
+    min_cars: 2                   # general rules §5.2: 1.5 per dwelling, rounded up; fit is checked by program.py
+    weight: 0.5
+  envelope:
+    source: regulations B
+    limits: {wall: 0.20, roof: 0.15, window: 1.3}   # Part B Envelope: walls U <= 0.20, roofs <= 0.15, windows U_w <= 1.3
+    thickness_tol: 0.20           # layers more than 20% off the measured thickness: U not trusted
+    unheated_types: [garage, carport]
+    names: {wall: "envelope U: walls (B)", roof: "envelope U: roofs (B)", window: "envelope U: windows (B)"}
+  roof_drainage:
+    name: roof falls and no ponding (B)
+    source: regulations B
+    min_fall: 0.02                # Part B Roofs: every roof surface falls at least 2% (1 in 50)
+    pond_tol_m: 0.01              # no low points where water can stand
+    grid_m: 0.25
+    weight: 1.5                   # brief priority 4: "the roof must keep the rain out without fail"
+  not_scored:
+    - {rule: "ABF approval within 500 m of the monument", source: "Code du patrimoine L.621-30, L.621-32",
+       reason: "a binding approval by a person; its conditions are not known in advance"}
+    - {rule: "nothing built in the site classé beyond the northern woods", source: "Code de l'environnement",
+       reason: "outside the survey area; covered by 'within the survey area'"}
+    - {rule: "connection of foul water to the sewer in the lane", source: "PLUi UX art. 6.2",
+       reason: "services are not modelled in the contract"}
+    - {rule: "smoke alarm", source: "CCH R.142-2", reason: "not part of the delivered model"}
+    - {rule: "Bbio, energy and carbon (RE2020)", source: "RE2020", reason: "done later by the engineer"}
+    - {rule: "roof water led away from the footings (G2 study)", source: "Loi ELAN", reason: "drainage pipes are not modelled"}

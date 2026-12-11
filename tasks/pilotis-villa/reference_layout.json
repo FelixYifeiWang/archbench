@@ -1,0 +1,349 @@
+{
+ "height_datum": 0.0,
+ "levels": [
+  {
+   "id": "L0",
+   "name": "Ground (pilotis)",
+   "elevation": 0.0,
+   "floor_to_floor": 3.5
+  },
+  {
+   "id": "L1",
+   "name": "Main floor",
+   "elevation": 3.5,
+   "floor_to_floor": 3.2
+  },
+  {
+   "id": "L2",
+   "name": "Roof",
+   "elevation": 6.7,
+   "floor_to_floor": 3.0
+  }
+ ],
+ "spaces": [
+  {
+   "id": "G01",
+   "name": "Garage",
+   "type": "garage",
+   "level": "L0",
+   "rect": [
+    41,
+    52,
+    49,
+    59
+   ]
+  },
+  {
+   "id": "G02",
+   "name": "Driver's room",
+   "type": "service",
+   "level": "L0",
+   "rect": [
+    49,
+    55,
+    53,
+    59
+   ]
+  },
+  {
+   "id": "G03",
+   "name": "Laundry",
+   "type": "service",
+   "level": "L0",
+   "rect": [
+    53,
+    55,
+    57,
+    59
+   ]
+  },
+  {
+   "id": "G04",
+   "name": "Entrance hall",
+   "type": "entrance",
+   "level": "L0",
+   "rect": [
+    53,
+    49,
+    59,
+    55
+   ]
+  },
+  {
+   "id": "G05",
+   "name": "Ramp",
+   "type": "ramp",
+   "level": "L0",
+   "rect": [
+    49.0,
+    42,
+    51.8,
+    54
+   ]
+  },
+  {
+   "id": "M01",
+   "name": "Living room",
+   "type": "living",
+   "level": "L1",
+   "rect": [
+    40.2,
+    50.5,
+    48.8,
+    59.8
+   ]
+  },
+  {
+   "id": "M02",
+   "name": "Kitchen",
+   "type": "kitchen",
+   "level": "L1",
+   "rect": [
+    52,
+    54,
+    56,
+    59.8
+   ]
+  },
+  {
+   "id": "M03",
+   "name": "Outdoor room",
+   "type": "terrace",
+   "level": "L1",
+   "rect": [
+    52,
+    44,
+    59.8,
+    54
+   ]
+  },
+  {
+   "id": "M04",
+   "name": "Bedroom 1",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    40.2,
+    40.2,
+    45,
+    46
+   ]
+  },
+  {
+   "id": "M05",
+   "name": "Bedroom 2",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    45,
+    40.2,
+    49,
+    46
+   ]
+  },
+  {
+   "id": "M06",
+   "name": "Bedroom 3",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    52,
+    40.2,
+    59.8,
+    44
+   ]
+  },
+  {
+   "id": "M07",
+   "name": "Bath 1",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    40.2,
+    46,
+    43,
+    50.5
+   ]
+  },
+  {
+   "id": "M08",
+   "name": "Bath 2",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    43,
+    46,
+    45.5,
+    50.5
+   ]
+  },
+  {
+   "id": "M09",
+   "name": "Hall",
+   "type": "circulation",
+   "level": "L1",
+   "rect": [
+    45.5,
+    46,
+    49,
+    50.5
+   ]
+  },
+  {
+   "id": "M10",
+   "name": "Ramp",
+   "type": "ramp",
+   "level": "L1",
+   "rect": [
+    49.0,
+    42,
+    51.8,
+    54
+   ]
+  },
+  {
+   "id": "M11",
+   "name": "Gallery",
+   "type": "circulation",
+   "level": "L1",
+   "rect": [
+    48.8,
+    54,
+    52,
+    59.8
+   ]
+  },
+  {
+   "id": "R01",
+   "name": "Roof garden",
+   "type": "roof_garden",
+   "level": "L2",
+   "rect": [
+    40.2,
+    40.2,
+    48.8,
+    59.8
+   ]
+  },
+  {
+   "id": "R02",
+   "name": "Solarium",
+   "type": "other",
+   "level": "L2",
+   "rect": [
+    52,
+    50,
+    58,
+    56
+   ]
+  },
+  {
+   "id": "R03",
+   "name": "Ramp landing",
+   "type": "ramp",
+   "level": "L2",
+   "rect": [
+    48.8,
+    40.2,
+    52,
+    44
+   ]
+  }
+ ],
+ "ramps": [
+  {
+   "rect": [
+    49.0,
+    42,
+    50.4,
+    52
+   ],
+   "z": [
+    0.0,
+    1.75
+   ]
+  },
+  {
+   "rect": [
+    49.0,
+    52,
+    51.8,
+    54
+   ],
+   "z": [
+    1.75,
+    1.75
+   ]
+  },
+  {
+   "rect": [
+    50.4,
+    42,
+    51.8,
+    52
+   ],
+   "z": [
+    3.5,
+    1.75
+   ]
+  },
+  {
+   "rect": [
+    49.0,
+    42,
+    50.4,
+    52
+   ],
+   "z": [
+    3.5,
+    5.1
+   ]
+  },
+  {
+   "rect": [
+    49.0,
+    52,
+    51.8,
+    54
+   ],
+   "z": [
+    5.1,
+    5.1
+   ]
+  },
+  {
+   "rect": [
+    50.4,
+    42,
+    51.8,
+    52
+   ],
+   "z": [
+    6.7,
+    5.1
+   ]
+  }
+ ],
+ "columns": [
+  {
+   "xs": [
+    40.3,
+    45,
+    55,
+    59.7
+   ],
+   "ys": [
+    40.3,
+    45,
+    50,
+    55,
+    59.7
+   ],
+   "z": [
+    0.0,
+    3.2
+   ],
+   "size": 0.3
+  }
+ ]
+}

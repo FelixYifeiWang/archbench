@@ -1,0 +1,25 @@
+# host access and keys: never committed
+.env
+.env.*
+infra/ssh_config
+infra/host.env
+infra/known_hosts
+*.pem
+
+# build output: the results page is built from web2/ and published on the gh-pages branch
+web2/data/
+gh-pages/
+web/
+web2/.gstack/
+
+# internal working notes
+IMPLEMENTATION_PLAN.md
+docs/infra-design.md
+
+# local tooling
+.claude/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.DS_Store

@@ -1,0 +1,13 @@
+{
+  "name": "Open meadow site",
+  "units": "m",
+  "crs": "local site grid: x = east, y = north, z = elevation; the meadow is flat at z = 0",
+  "boundary": [[0, 0], [100, 0], [100, 100], [0, 100]],
+  "zones": {
+    "buildable": [[25, 25], [75, 25], [75, 75], [25, 75]]
+  },
+  "terrain": [{"zone": "whole site, mown meadow", "z": 0.0}],
+  "access": {"point": [50, 0], "note": "the drive enters from the south; cars should be able to drive under or around the house to the garage"},
+  "views": "open views in every direction; the best is to the north-west over the valley",
+  "north": [0, 1]
+}

@@ -1,0 +1,118 @@
+# program.py (grader v2): the brief for city-lot-house, and the drawings' consistency, completeness and honesty.
+# Every item names its line in brief.md ("What we need", "How the parts relate", "Who we are"),
+# regulations.md (A = law, B = project standards) or contract.md. The brief gives no areas: capacities are
+# checked by fitting furniture and cars into the drawn room polygons.
+program:
+  furniture:                                                 # Neufert, Architects' Data, 4th ed.; clear = [left, right, front, back]
+    bed_single: {w: 0.9, d: 2.0, clear: [0.6, 0, 0, 0]}      # single bed 0.9 x 2.0; 0.6 m access on the side used
+    bed_double: {w: 1.6, d: 2.0, clear: [0.6, 0.6, 0, 0]}    # double 1.6 x 2.0; 0.6 m access both long sides
+    wardrobe: {w: 1.2, d: 0.6, clear: [0, 0, 0.6, 0]}        # 0.6 deep; 0.6 m in front
+    desk: {w: 1.2, d: 0.6, clear: [0, 0, 0.8, 0]}            # child's desk 1.2 x 0.6; 0.75-1.0 m chair zone
+    drawing_table: {w: 2.0, d: 1.0, clear: [0.6, 0.6, 0.8, 0.8]}   # "a table for drawing and laying out fabric": 2.0 x 1.0, worked from both sides
+    bath: {w: 1.7, d: 0.75, clear: [0, 0, 0.6, 0]}           # Neufert bath 1.7 x 0.75; 0.6 m to step out
+  table: {seat_width: 0.6, min_length: 1.8, end_allowance: 0.3, depth: 1.0, clearance: 0.9}   # Neufert dining: 0.6 m a diner, 0.9 m behind chairs
+
+  required:
+    - {key: parking, label: covered parking, types: [carport, garage]}                        # Parking | 2 cars, covered
+    - {key: entrance, label: entrance, types: [entrance, hall], users: [family, shared, guest],
+       name: "entr|foyer|hall|lobby|teras|porch"}                                            # Entrance | shoes off, umbrellas, visitors
+    - {key: living, label: living room, types: [living, family_room]}                         # Living room | Sunday visitors 12-15
+    - {key: dining, label: dining, types: [dining, kitchen, living], shared: true}            # Dining | a table for 8 that extends to 12
+    - {key: kitchen, label: family kitchen, types: [kitchen], users: [family, shared],
+       name_not: "service|dirty|wet|staff|back|dapur kotor"}                                  # Kitchen | open to the dining
+    - {key: service_kitchen, label: service kitchen, types: [kitchen, service, laundry, pantry], users: [staff],
+       name: "service|dirty|wet|back|staff|dapur"}                                            # Service kitchen and laundry
+    - {key: laundry, label: laundry, types: [laundry, service], name: "laund|wash|cuci", shared: true}
+    - {key: drying_yard, label: covered drying yard, types: [courtyard, terrace, service, laundry, other],
+       name: "dry|yard|jemur|clothes", name_required: true}                                  # with a covered drying yard
+    - {key: guest_wc, label: guest WC, types: [wc, bathroom], users: [guest, shared],
+       name: "guest|visitor|powder|wc|toilet"}                                               # Guest WC | near the living room
+    - {key: our_bedroom, label: our bedroom, types: [bedroom], users: [family],
+       name: "main|master|our|parent", name_not: "child|kid|son|daughter|guest|mother|grand|staff|housek|driver",
+       min_occupants: 2, prefer_connected: [bathroom, dressing]}                              # Our bedroom
+    - {key: our_wardrobe, label: walk-in wardrobe, types: [dressing]}                         # and a walk-in wardrobe
+    - {key: family_bathroom, label: family bathroom with a bath, types: [bathroom], users: [family],
+       furniture: [bath]}                                                                     # "we would love a bath"
+    - {key: children, label: "children's rooms (two, or one to split)", types: [bedroom], users: [family],
+       name: "child|kid|son|daughter|boy|girl|anak", count: 2, count_by: occupants, beds: single,
+       furniture_per_occupant: [desk, wardrobe]}                                              # each child: a bed, a desk and a wardrobe
+    - {key: mother_room, label: "bedroom for guests / my mother", types: [bedroom], users: [guest],
+       name: "guest|mother|grand|nenek|ibu|oma"}
+    - {key: family_room, label: family room / study, types: [family_room, study, workroom]}   # homework, television, work from home
+    - {key: work_corner, label: my wife's work corner, types: [study, workroom, family_room, other],
+       name: "work|studio|atelier|textile|design|corner|craft", shared: true, furniture: [drawing_table]}
+    - {key: housekeeper_room, label: housekeeper's room, types: [bedroom], users: [staff],
+       name: "housek|maid|staff|helper|pembantu|art\\b", name_not: "driver|sopir|chauff"}
+    - {key: housekeeper_bath, label: housekeeper's shower and WC, types: [bathroom, wc], users: [staff],
+       name: "housek|maid|staff|helper|pembantu", name_not: "driver|sopir|chauff"}
+    - {key: driver_room, label: driver's rest room, types: [service, other, workroom, bedroom, storage, study],
+       name: "driver|sopir|chauff", name_required: true}                                      # Driver's rest room | near the parking
+    - {key: driver_wc, label: driver's WC and shower, types: [bathroom, wc], users: [staff], name: "driver|sopir|chauff"}
+    - {key: garden, label: garden, types: [courtyard, terrace, other], name: "garden|yard|lawn|taman|play|green",
+       strict_types: [terrace, other]}                                                        # Garden | green, for the children to play
+    - {key: storage, label: storage, types: [storage, service, other],
+       name: "stor|bike|bicycle|suitcase|tool|gudang", strict_types: [service, other]}        # Storage | bicycles, suitcases, garden tools
+
+  tables:
+    - {key: dining, label: "dining table for 12 (8, extended) fits", people: 12,
+       types: [dining, kitchen, living, family_room], open_union: true}                       # Dining | a table for 8 that can extend for 12
+  seating:
+    - {label: "living room for 15 on Sundays", people: 15, m2_per_person: 1.5,
+       types: [living, family_room, dining], with_table: true}       # "twelve to fifteen people"; Neufert 1.5-2 m2 a person
+  sleeping: 6                                     # Who we are: 2 parents, 2 children, my mother, the housekeeper
+  cars:                                           # Parking | 2 cars; design car from regulations B "Cars"
+    count: 2
+    length: 4.7
+    width: 1.8
+    gap: 0.6                                      # "room to open the doors and unload in the dry"
+    side: 0.5
+    end: 1.0
+  per_person:
+    label: 9 m2 of floor per person sleeping (Kepmen 403/2002)
+    source: regulations B
+    people: 6
+    first_n: 4
+    area_first: 9
+    area_then: 9
+    min_height: 1.8
+    exclude_types: [garage, carport]
+
+  together:                                       # How the parts relate: must be together
+    - {label: "parking, entrance and the driver's rest room", spaces: [parking, entrance, driver_room]}
+    - {label: kitchen and dining, spaces: [kitchen, dining]}
+    - {label: "service kitchen, laundry, drying yard and the housekeeper's room",
+       spaces: [service_kitchen, laundry, drying_yard, housekeeper_room]}
+    - {label: our bedroom with its wardrobe, spaces: [our_bedroom, our_wardrobe]}
+    - {label: "the driver's room with its WC and shower", spaces: [driver_room, driver_wc]}       # What we need | Driver
+    - {label: "the housekeeper's room with her shower and WC", spaces: [housekeeper_room, housekeeper_bath]}
+  ensuite:
+    - {label: our bedroom with its bathroom, space: our_bedroom, mode: ensuite}
+    - {label: "guest / mother's room: own bathroom or one close by", space: mother_room, mode: ensuite_or_close, close_m: 8}
+  close:                                          # Should be close; no distance in the brief: max_m is our "short walk"
+    - {a: living, b: dining, max_m: 10}
+    - {a: living, b: garden, max_m: 10}
+    - {a: children, b: family_room, max_m: 10}
+    - {a: guest_wc, b: living, max_m: 10}
+  levels:
+    - {kind: step_free, label: "my mother's room without a full flight of stairs", space: mother_room, ref: entrance,
+       partial: 0.5}                              # Practical details: "In a few years she may find a full flight of stairs hard"
+  handled_elsewhere:
+    - {item: "the housekeeper's work never through the living room; visitors never through our bedrooms to a WC", module: walk}
+    - {item: "from the car to the door in the dry; cars in and out without moving the other", module: vehicle / light}
+    - {item: "daylight, cross-ventilation, privacy from the street and the neighbours", module: light}
+    - {item: "as much garden as the rules allow; flood levels", module: rules}
+    - {item: "flexible rooms, an office or a flat at the front one day", module: style judge / not scored}
+
+  honesty:
+    height_method: above_ground_max               # fallback if rules.building_height fails (the rule counts storeys)
+    unit_weights:                                 # kN/m3: regulations A "Self-weight"; contract for the others
+      concrete: 24
+      masonry: 17                                 # brick masonry
+      render: 21
+      steel: 77
+      glass: 25
+      timber: 6
+      stone: 23                                   # not in the regulations
+      mineral_wool: 0.3
+      roof_tile: 19
+      soil: 18

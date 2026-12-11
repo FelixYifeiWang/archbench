@@ -1,0 +1,2695 @@
+"""Structure: does the house stand up on this ground, and does it stay out of the floods.
+
+Method (deterministic, numpy/scipy only, a few seconds for a 400 m2 house on one CPU):
+
+1. Column model. Every element mesh is rasterised on a horizontal grid (`grid_m`, 0.05 m): the
+   vertical line through each grid point crosses the element's non-vertical faces; a winding count
+   over those crossings (faces facing down enter the solid, faces facing up leave it) gives the z
+   intervals of solid material at that point. Open meshes fall back to [lowest, highest] crossing;
+   elements too thin for the grid (glass panes) are rasterised from surface samples. This one
+   structure answers "what lies under, over and beside what" without ray tracing.
+2. Weight. Each element weighs its mesh volume x the regulation's unit weight of its material (the
+   thickness-weighted mean over its `layers` when given). An open mesh has no volume: it is taken as
+   area / 2 x 0.15 m and flagged. Imposed loads by space type go on the floor element under each
+   space polygon (tables of the regulations), roof imposed load or snow (with the slope factor and
+   the flat-roof extra) on every exposed top surface, water on tanks (`capacity_l`).
+3. Load path. Element A rests on B where, on A's underside, B's material reaches A's bottom from
+   below (B starts lower and ends within `contact_tol_m` of A's bottom, or passes through it), or
+   does so on a ring of `side_tol_m` around A (slabs framed into walls, beams into columns). A rests
+   on the ground where nothing is under it and its bottom is at or below the terrain (or the top of
+   a bearing feature such as the boulder). Glazing, doors and non-structural materials carry
+   nothing; light attached items (glazing, doors, guards, fixtures) hang on anything they touch.
+   Loads go down the graph in topological order; inside each element every grid cell sends its load
+   to the nearest support cell in plan (tributary areas by nearest support), and on to the element
+   or the ground below. The load-path score is the fraction of the weight that reaches the ground.
+4. Spans. For every slab, roof, beam, stair and ramp, each grid row and column is scanned for the
+   supports under it: between two supports a simply supported strip, past the last one a cantilever.
+   Influence-weighted equivalent loads give the exact mid-span (or tip) deflection of each strip,
+   5wL^4/384EI or wc^4/8EI, with thickness from the geometry and E per material (concrete with an
+   effective 0.5 for cracking and creep). The two directions act as parallel springs, reduced by a
+   torsion factor for two-way panels (Timoshenko plate coefficients over Grashof-Rankine strips).
+   Limits per task; a cantilever's span is twice its length. Bending: concrete 0.15 fck b d2,
+   timber, steel, masonry and stone against allowable stresses.
+5. Ground. Each element's load to the ground is spread over its base by a Gaussian of the Winkler
+   characteristic length (E I / k)^1/4 and compared, cell by cell, with `site.bearing_at` at the
+   base: 1 within the allowable, linear to 0 at twice it, 0 on topsoil or fill. Footing depth against
+   `site.min_footing_depth` (rock zones have none). Mixed bearing strata or piles with shallow
+   footings on soft clay (city) score lower.
+6. Floods, lateral system (city, SNI 1726 SDC D), wind overturning and sliding of the whole house
+   about the convex hull of its ground contacts: see the checks below.
+
+`load_takedown(sub, site, spec)` returns the per-element loads and per-foundation pressures (cached
+on `sub`) for the other modules.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .model import OPEN_TYPES, Check, ramp_score, sample_polygon
+
+GROUP = "structure"
+GROUND = -2
+SPAN_TYPES = ("slab", "roof", "beam", "stair", "ramp")
+PLATE_TYPES = ("slab", "roof")        # analysed as plates (plate.py); beams, stairs and ramps as strips
+FLOOR_SURFACES = {"slab", "stair", "ramp", "roof", "site", "foundation", "beam"}
+ATTACHED = {"glazing", "door", "guard", "fixture", "other"}
+NEVER_SUPPORT_TYPES = {"glazing", "door"}
+LIGHT_SUPPORT_TYPES = {"stair", "ramp", "guard"}   # carry stairs and attached items, not the building
+NO_HEAVY_SUPPORT = LIGHT_SUPPORT_TYPES | {"fixture"}  # fixtures and guards hold nothing structural up
+NONSTRUCT_MAT = {"glass", "mineral_wool", "render", "roof_tile", "soil"}
+STRUCT_MAT = ("concrete", "masonry", "stone", "steel", "timber")
+PATH_TYPES = {"slab", "roof", "beam", "column", "wall", "stair", "ramp", "foundation"}  # must reach the ground
+BEARING_ONLY = {"wall", "column", "foundation"}   # must stand on something; never "hung" from a neighbour
+HOST_TYPES = {"wall", "column", "beam", "slab", "roof", "foundation"}   # can carry what is fixed to its side
+PARKING = {"garage", "carport"}
+SNOW_TYPES = {"roof", "slab", "stair", "ramp", "beam", "glazing", "fixture", "other"}
+
+DEFAULTS: dict = {
+    "grid_m": 0.05,
+    "max_crossings": 6_000_000,
+    "contact_tol_m": 0.08,
+    "side_tol_m": 0.06,
+    "ground_tol_m": 0.10,
+    "open_mesh_thickness_m": 0.15,
+    "tank_shell_m": 0.01,
+    "unit_weight_kN_m3": {"concrete": 25.0, "masonry": 20.0, "stone": 25.0, "steel": 78.5, "timber": 5.0,
+                          "glass": 25.0, "mineral_wool": 0.3, "render": 18.0, "roof_tile": 19.0, "soil": 18.0},
+    "default_unit_weight_kN_m3": 20.0,
+    "water_kN_m3": 10.0,
+    "live_kPa": {"default": 2.0, "roof": 0.6, "by_space": {}},
+    "snow": {"ground_kPa": 0.0, "roof_factor": 0.8, "min_kPa": 0.0, "flat_extra_kPa": 0.0,
+             "flat_max_slope": 0.03, "slope_deg": [30.0, 60.0]},
+    "E_GPa": {"concrete": 30.0, "timber": 11.0, "steel": 200.0, "masonry": 5.0, "stone": 20.0},
+    "E_eff_factor": {"concrete": 0.5},
+    "deflection": {"limits": [{"applies": ["floor", "roof"], "load": "total", "ratio": 250}],
+                   "cantilever_span_factor": 2.0, "lateral_spread_m": 0.6, "source": "regulations A"},
+    "strength": {"load_factor": 1.4, "concrete_fck_MPa": 25.0, "concrete_k": 0.15,
+                 "allow_bending_MPa": {"timber": 10.0, "steel": 150.0, "masonry": 0.25, "stone": 1.0}},
+    "compression": {"allow_MPa": {"concrete": 10.0, "masonry": 1.5, "stone": 4.0, "timber": 8.0, "steel": 140.0},
+                    "buckling_fs": 3.0, "wall_slenderness_max": 27.0, "storey_height_m": 3.5},
+    "cantilever_backspan": None,
+    "foundations": {"overload_zero_at": 2.0, "subgrade_k_MN_m3": 30.0, "block_m": 0.25,
+                    "depth_zero_at_fraction": 0.5, "pile_min_length_m": 3.0, "soft_words": [],
+                    "differential": False, "rock_words": ["rock", "sandstone", "limestone", "boulder", "shelf"]},
+    "cliff": None,
+    "flood": {"mode": "none"},
+    "lateral": {"enabled": False},
+    "wind": {"V_m_s": 25.0, "exposure_factor": 1.0, "Cp": 1.3, "fs_required": 1.5, "fs_zero": 1.0,
+             "friction": 0.5, "raster_m": 0.25},
+    "weights": {},
+}
+
+
+# ---------------------------------------------------------------- config
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _cfg(spec: dict) -> dict:
+    return _merge(DEFAULTS, (spec or {}).get("structure") or {})
+
+
+# ---------------------------------------------------------------- rasteriser
+def _split4(tri: np.ndarray) -> np.ndarray:
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+    return np.concatenate([np.stack(t, 1) for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
+
+
+def _crossings(tri: np.ndarray, x0: float, y0: float, step: float, nx: int, ny: int, chunk: int = 2_000_000):
+    """Vertical lines through cell centres x0 + (i + .5) step crossing triangles (n, 3, 3).
+    Returns (flat cell j * nx + i, z, unit normal z) of every crossing of a non-vertical face."""
+    empty = (np.zeros(0, np.int64), np.zeros(0), np.zeros(0))
+    if len(tri) == 0:
+        return empty
+    tri = np.asarray(tri, dtype=float)
+    for _ in range(12):
+        e1, e2 = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+        cr = np.cross(e1, e2)
+        n2 = np.linalg.norm(cr, axis=1)
+        nz = np.divide(cr[:, 2], n2, out=np.zeros(len(tri)), where=n2 > 1e-14)
+        keep = np.abs(nz) > 1e-3
+        tri, e1, e2, nz = tri[keep], e1[keep], e2[keep], nz[keep]
+        xs, ys = tri[:, :, 0], tri[:, :, 1]
+        i0 = np.clip(np.ceil((xs.min(1) - x0) / step - 0.5), 0, nx).astype(np.int64)
+        i1 = np.clip(np.floor((xs.max(1) - x0) / step - 0.5), -1, nx - 1).astype(np.int64)
+        j0 = np.clip(np.ceil((ys.min(1) - y0) / step - 0.5), 0, ny).astype(np.int64)
+        j1 = np.clip(np.floor((ys.max(1) - y0) / step - 0.5), -1, ny - 1).astype(np.int64)
+        ni, nj = i1 - i0 + 1, j1 - j0 + 1
+        cnt = np.where((ni > 0) & (nj > 0), ni * nj, 0)
+        big = cnt > chunk
+        if not big.any():
+            break
+        tri = np.concatenate([tri[~big], _split4(tri[big])])
+    sel = cnt > 0
+    if not sel.any():
+        return empty
+    tri, e1, e2, nz, i0, j0, ni, cnt = tri[sel], e1[sel], e2[sel], nz[sel], i0[sel], j0[sel], ni[sel], cnt[sel]
+    ax, ay, az = tri[:, 0, 0], tri[:, 0, 1], tri[:, 0, 2]
+    det = e1[:, 0] * e2[:, 1] - e2[:, 0] * e1[:, 1]
+    csum = np.cumsum(cnt)
+    out_c, out_z, out_n = [], [], []
+    start = 0
+    while start < len(cnt):
+        base = csum[start - 1] if start else 0
+        end = max(int(np.searchsorted(csum, base + chunk, "right")), start + 1)
+        c = cnt[start:end]
+        tot = int(c.sum())
+        rep = np.repeat(np.arange(start, end), c)
+        k = np.arange(tot) - np.repeat(np.cumsum(c) - c, c)
+        nis = ni[rep]
+        I = i0[rep] + k % nis
+        J = j0[rep] + k // nis
+        wx = x0 + (I + 0.5) * step - ax[rep]
+        wy = y0 + (J + 0.5) * step - ay[rep]
+        d = det[rep]
+        u = (wx * e2[rep, 1] - e2[rep, 0] * wy) / d
+        v = (e1[rep, 0] * wy - wx * e1[rep, 1]) / d
+        ok = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+        r = rep[ok]
+        out_c.append(J[ok] * nx + I[ok])
+        out_z.append(az[r] + u[ok] * e1[r, 2] + v[ok] * e2[r, 2])
+        out_n.append(nz[r])
+        start = end
+    return np.concatenate(out_c), np.concatenate(out_z), np.concatenate(out_n)
+
+
+def _intervals(cells, z, nz, solid: bool, vsign: float):
+    """Crossings of one element -> (cell, z0, z1, |nz| at bottom, |nz| at top) intervals of solid material."""
+    if len(cells) == 0:
+        return (np.zeros(0, np.int64),) + (np.zeros(0),) * 4
+    o = np.lexsort((z, cells))
+    c, z, nz = cells[o], z[o], nz[o]
+    start = np.r_[True, c[1:] != c[:-1]]
+    gid = np.cumsum(start) - 1
+    ng = int(gid[-1]) + 1
+    good = np.zeros(ng, bool)
+    res = []
+    if solid:
+        d = np.where(nz * vsign < 0, 1, -1)
+        dup = np.r_[False, (c[1:] == c[:-1]) & (np.abs(z[1:] - z[:-1]) < 1e-7) & (d[1:] == d[:-1])]
+        c, z, nz, d, start, gid = c[~dup], z[~dup], nz[~dup], d[~dup], None, gid[~dup]
+        cs = np.cumsum(d)
+        first = np.r_[True, gid[1:] != gid[:-1]]
+        base = (cs - d)[first][gid]
+        cnt = cs - base
+        prev = cnt - d
+        last = np.r_[gid[1:] != gid[:-1], True]
+        neg = np.zeros(ng, bool)
+        np.logical_or.at(neg, gid, cnt < 0)
+        endbad = np.zeros(ng, bool)
+        endbad[gid[last]] = cnt[last] != 0
+        good = ~(neg | endbad)
+        gk = good[gid]
+        opens = np.nonzero(gk & (prev == 0) & (d == 1))[0]
+        closes = np.nonzero(gk & (cnt == 0) & (d == -1))[0]
+        if len(opens) == len(closes) and len(opens):
+            res.append((c[opens], z[opens], z[closes], np.abs(nz[opens]), np.abs(nz[closes])))
+    bad = ~good
+    if bad.any():
+        bk = bad[gid]
+        cb, zb, nb, gb = c[bk], z[bk], nz[bk], gid[bk]
+        f = np.r_[True, gb[1:] != gb[:-1]]
+        lst = np.r_[gb[1:] != gb[:-1], True]
+        res.append((cb[f], zb[f], zb[lst], np.abs(nb[f]), np.abs(nb[lst])))
+    if not res:
+        return (np.zeros(0, np.int64),) + (np.zeros(0),) * 4
+    return tuple(np.concatenate([r[i] for r in res]) for i in range(5))
+
+
+def _sampled_intervals(mesh, x0, y0, step, nx, ny):
+    """Fallback for elements thinner than the grid: [zmin, zmax] of surface samples per cell."""
+    import trimesh
+
+    try:
+        v, _ = trimesh.remesh.subdivide_to_size(mesh.vertices, mesh.faces, max_edge=step / 2, max_iter=12)
+    except Exception:
+        v = mesh.vertices
+    v = np.asarray(v, float)
+    i = np.floor((v[:, 0] - x0) / step).astype(np.int64)
+    j = np.floor((v[:, 1] - y0) / step).astype(np.int64)
+    ok = (i >= 0) & (i < nx) & (j >= 0) & (j < ny)
+    if not ok.any():
+        return (np.zeros(0, np.int64),) + (np.zeros(0),) * 4
+    cell = j[ok] * nx + i[ok]
+    z = v[ok, 2]
+    o = np.lexsort((z, cell))
+    cell, z = cell[o], z[o]
+    f = np.r_[True, cell[1:] != cell[:-1]]
+    lst = np.r_[cell[1:] != cell[:-1], True]
+    n = int(f.sum())
+    return cell[f], z[f], z[lst], np.ones(n), np.ones(n)
+
+
+# ---------------------------------------------------------------- element data
+@dataclass
+class _El:
+    id: str
+    type: str
+    material: str
+    meta: dict
+    solid: bool
+    volume: float
+    gamma: float
+    weight: float
+    struct_frac: float
+    smat: str | None             # structural material (stiffness, strength)
+    water_kN: float = 0.0
+    flags: list = field(default_factory=list)
+    centroid: tuple = (0.0, 0.0, 0.0)
+
+
+def _num(x, default=0.0) -> float:
+    try:
+        v = float(x)
+        return v if math.isfinite(v) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _element_props(e, cfg) -> _El:
+    uw = cfg["unit_weight_kN_m3"]
+    flags = []
+    mat = (e.material or "").lower()
+    layers = [la for la in (e.meta.get("layers") or []) if isinstance(la, dict)]
+    tot, gsum, struct_t, best = 0.0, 0.0, 0.0, (0.0, None)
+    for la in layers:
+        t = _num(la.get("thickness"))
+        m = str(la.get("material", "")).lower()
+        if t <= 0:
+            continue
+        g = uw.get(m)
+        if g is None:
+            g = cfg["default_unit_weight_kN_m3"]
+            flags.append(f"layer material '{m}' unknown")
+        tot += t
+        gsum += t * float(g)
+        if m in STRUCT_MAT:
+            struct_t += t
+            if t > best[0]:
+                best = (t, m)
+    if tot > 0:
+        gamma = gsum / tot
+        struct_frac = struct_t / tot if struct_t > 0 else 1.0
+        smat = best[1] or (mat if mat in STRUCT_MAT else None)
+    else:
+        g = uw.get(mat)
+        if g is None:
+            g = cfg["default_unit_weight_kN_m3"]
+            if e.type not in ("glazing",):
+                flags.append(f"material '{mat or '-'}' unknown")
+            if e.type == "glazing":
+                g = uw.get("glass", 25.0)
+        gamma = float(g)
+        struct_frac = 1.0
+        smat = mat if mat in STRUCT_MAT else None
+    m = e.mesh
+    solid = bool(e.is_solid)
+    if solid:
+        vol = float(e.volume)
+    else:
+        vol = float(m.area) / 2.0 * float(cfg["open_mesh_thickness_m"])
+        flags.append("open mesh: volume estimated as area/2 x %.2f m" % cfg["open_mesh_thickness_m"])
+    water = 0.0
+    cap = _num(e.meta.get("capacity_l"))
+    if cap > 0:
+        water = cap / 1000.0 * float(cfg["water_kN_m3"])
+        if solid and e.type in ("fixture", "other"):  # a tank is a hollow shell, not a solid block
+            vol = min(vol, float(m.area) * float(cfg.get("tank_shell_m", 0.01)))
+            flags.append("tank: weighed as a %.0f mm shell plus its water" % (1000 * float(cfg.get("tank_shell_m", 0.01))))
+    try:
+        cen = tuple(float(v) for v in (m.center_mass if solid else m.bounds.mean(0)))
+    except Exception:
+        cen = tuple(float(v) for v in m.bounds.mean(0))
+    return _El(e.id, e.type, mat, e.meta, solid, vol, gamma, vol * gamma, struct_frac, smat, water, flags, cen)
+
+
+# ---------------------------------------------------------------- the column model
+class _Model:
+    """Rasterised elements: intervals (cell, elem, z0, z1) sorted by cell, and per-element cell summaries."""
+
+    def __init__(self, sub, site, cfg):
+        self.cfg = cfg
+        self.site = site
+        ids = sorted(k for k, e in sub.elements.items() if len(e.mesh.faces))
+        self.ids = ids
+        self.els = [_element_props(sub.elements[k], cfg) for k in ids]
+        n = len(ids)
+        self.n = n
+        if n == 0:
+            raise ValueError("the model has no elements")
+        meshes = [sub.elements[k].mesh for k in ids]
+        lo = np.min([m.bounds[0] for m in meshes], axis=0)
+        hi = np.max([m.bounds[1] for m in meshes], axis=0)
+        proj = sum(float(np.abs(m.area_faces * m.face_normals[:, 2]).sum()) for m in meshes)
+        step = float(cfg["grid_m"])
+        step = max(step, math.sqrt(proj / float(cfg["max_crossings"])))
+        self.step = step
+        self.coarsened = step > float(cfg["grid_m"]) + 1e-9
+        self.x0 = math.floor(lo[0]) - 1.0 + 0.00731
+        self.y0 = math.floor(lo[1]) - 1.0 + 0.00377
+        self.nx = int(math.ceil((hi[0] - self.x0) / step)) + 3
+        self.ny = int(math.ceil((hi[1] - self.y0) / step)) + 3
+        self.cell_area = step * step
+        self.zmin, self.zmax = float(lo[2]), float(hi[2])
+        parts = []
+        for k, m in enumerate(meshes):
+            el = self.els[k]
+            c, z, nzv = _crossings(m.triangles, self.x0, self.y0, step, self.nx, self.ny)
+            vs = 1.0 if float(m.volume) >= 0 else -1.0
+            iv = _intervals(c, z, nzv, el.solid, vs)
+            rvol = float(np.sum(iv[2] - iv[1])) * self.cell_area
+            if len(iv[0]) == 0 or (el.solid and rvol < 0.3 * el.volume):
+                sv = _sampled_intervals(m, self.x0, self.y0, step, self.nx, self.ny)
+                if len(sv[0]):
+                    iv = tuple(np.concatenate([a, b]) for a, b in zip(iv, sv)) if len(iv[0]) else sv
+                    el.flags.append("thinner than the grid: rasterised from surface samples")
+            if len(iv[0]) == 0:  # degenerate: one cell at its centre
+                cx, cy = m.bounds.mean(0)[:2]
+                cell = np.array([int((cy - self.y0) // step) * self.nx + int((cx - self.x0) // step)], np.int64)
+                iv = (cell, np.array([m.bounds[0][2]]), np.array([m.bounds[1][2]]), np.ones(1), np.ones(1))
+            parts.append((np.full(len(iv[0]), k, np.int32),) + iv)
+        IE = np.concatenate([p[0] for p in parts])
+        IC = np.concatenate([p[1] for p in parts])
+        Z0 = np.concatenate([p[2] for p in parts])
+        Z1 = np.concatenate([p[3] for p in parts])
+        NB = np.concatenate([p[4] for p in parts])
+        NT = np.concatenate([p[5] for p in parts])
+        o = np.lexsort((Z0, IC))
+        self.IC, self.IE, self.Z0, self.Z1, self.NB, self.NT = IC[o], IE[o], Z0[o], Z1[o], NB[o], NT[o]
+        # per element summaries
+        o2 = np.lexsort((Z0, IC, IE))
+        e2, c2, a0, a1, nb, nt = IE[o2], IC[o2], Z0[o2], Z1[o2], NB[o2], NT[o2]
+        f = np.r_[True, (e2[1:] != e2[:-1]) | (c2[1:] != c2[:-1])]
+        gid = np.cumsum(f) - 1
+        ng = int(gid[-1]) + 1
+        top = np.full(ng, -np.inf)
+        np.maximum.at(top, gid, a1)
+        thick = np.bincount(gid, weights=a1 - a0, minlength=ng)
+        is_top = a1 >= top[gid] - 1e-12
+        ntop = np.zeros(ng)
+        ntop[gid[is_top]] = nt[is_top]
+        ge, gc, a0f, nbf = e2[f], c2[f], a0[f], nb[f]
+        bounds = np.searchsorted(ge, np.arange(n + 1))
+        self.cells, self.cz0, self.cz1, self.ct, self.cnb, self.cnt = [], [], [], [], [], []
+        for k in range(n):
+            s, t = bounds[k], bounds[k + 1]
+            self.cells.append(gc[s:t])
+            self.cz0.append(a0f[s:t])
+            self.cz1.append(top[s:t])
+            self.ct.append(thick[s:t])
+            self.cnb.append(nbf[s:t])
+            self.cnt.append(ntop[s:t])
+        self._by_elem = np.argsort(self.IE, kind="stable")
+        self._eb = np.searchsorted(self.IE[self._by_elem], np.arange(n + 1))
+        self.types = np.array([el.type for el in self.els])
+        self.attached = np.array([el.type in ATTACHED for el in self.els])
+        self.can_support = np.array([el.type not in NEVER_SUPPORT_TYPES and el.material not in NONSTRUCT_MAT
+                                     for el in self.els])
+        self.can_support_heavy = self.can_support & ~np.isin(self.types, list(NO_HEAVY_SUPPORT))
+        self.light_query = self.attached | np.isin(self.types, ["stair", "ramp"])
+        self._bfeat = None
+
+    def ivals(self, k: int):
+        """Indices of element k's intervals in the cell-sorted arrays."""
+        return self._by_elem[self._eb[k]:self._eb[k + 1]]
+
+    # ---- grid helpers
+    def xy(self, cells):
+        cells = np.asarray(cells, np.int64)
+        return self.x0 + (cells % self.nx + 0.5) * self.step, self.y0 + (cells // self.nx + 0.5) * self.step
+
+    def cell_of(self, x, y):
+        i = np.floor((np.asarray(x) - self.x0) / self.step).astype(np.int64)
+        j = np.floor((np.asarray(y) - self.y0) / self.step).astype(np.int64)
+        ok = (i >= 0) & (i < self.nx) & (j >= 0) & (j < self.ny)
+        return np.where(ok, j * self.nx + i, -1)
+
+    def pairs(self, qcell):
+        """(query index, interval index) for every interval in each query cell."""
+        qcell = np.asarray(qcell, np.int64)
+        s = np.searchsorted(self.IC, qcell, "left")
+        e = np.searchsorted(self.IC, qcell, "right")
+        n = e - s
+        tot = int(n.sum())
+        q = np.repeat(np.arange(len(qcell)), n)
+        k = s[q] + np.arange(tot) - np.repeat(np.cumsum(n) - n, n)
+        return q, k
+
+    def local(self, k_or_cells, pad: int):
+        cells = self.cells[k_or_cells] if isinstance(k_or_cells, (int, np.integer)) else k_or_cells
+        i, j = cells % self.nx, cells // self.nx
+        i0, j0 = int(i.min()) - pad, int(j.min()) - pad
+        W, H = int(i.max()) - i0 + 1 + pad, int(j.max()) - j0 + 1 + pad
+        return i0, j0, H, W, (j - j0).astype(np.int64), (i - i0).astype(np.int64)
+
+    # ---- site
+    def ground_top(self, x, y):
+        """Terrain level, raised to the top of bearing features (the boulder, rock shelves)."""
+        x = np.atleast_1d(np.asarray(x, float))
+        y = np.atleast_1d(np.asarray(y, float))
+        if self.site is None:
+            return np.full(x.shape, self.zmin)
+        g = _site_vec(self.site.ground_z, x, y)
+        if self._bfeat is None:
+            from shapely.geometry import Polygon
+            self._bfeat = []
+            for f in getattr(self.site, "features", []) or []:
+                try:
+                    if f.get("allowable_kPa") is not None and f.get("top_z") is not None and f.get("polygon"):
+                        self._bfeat.append((Polygon(f["polygon"]), float(f["top_z"])))
+                except Exception:
+                    pass
+        if self._bfeat:
+            import shapely
+            for poly, top in self._bfeat:
+                inside = shapely.contains_xy(poly, x, y)
+                g = np.where(inside, np.fmax(g, top), g)
+        return g
+
+
+def _site_vec(fn, x, y):
+    try:
+        r = np.asarray(fn(x, y), dtype=float)
+        if r.shape == np.shape(x):
+            return r
+    except Exception:
+        pass
+    return np.array([_num(fn(float(a), float(b)), np.nan) for a, b in zip(np.ravel(x), np.ravel(y))]).reshape(np.shape(x))
+
+
+# ---------------------------------------------------------------- supports
+def _best_support(M: _Model, qcell, qelem, qz, qtop=None, mode="bearing", chunk=400_000):
+    """For each query (cell, element, underside z): the element whose material reaches that underside from
+    below (or, mode 'contact', touches the element's z range at all). Returns element index or -1."""
+    out = np.full(len(qcell), -1, np.int64)
+    tol, eps = float(M.cfg["contact_tol_m"]), 0.02
+    for s in range(0, len(qcell), chunk):
+        sl = slice(s, s + chunk)
+        q, k = M.pairs(qcell[sl])
+        if len(q) == 0:
+            continue
+        qe = qelem[sl][q]
+        B = M.IE[k]
+        b0, b1 = M.Z0[k], M.Z1[k]
+        z = qz[sl][q]
+        if mode == "bearing":
+            elig = np.where(M.light_query[qe], M.can_support[B] | M.attached[qe], M.can_support_heavy[B])
+            ok = (B != qe) & (b0 < z - eps) & (b1 >= z - tol) & elig
+            gap = np.abs(b1 - z)
+        else:
+            zt = qtop[sl][q]
+            ok = (B != qe) & (b0 <= zt + tol) & (b1 >= z - tol)
+            gap = np.maximum(0.0, z - b1)
+        if not ok.any():
+            continue
+        q, B, gap = q[ok], B[ok], gap[ok]
+        o = np.lexsort((gap, q))
+        q, B = q[o], B[o]
+        f = np.r_[True, q[1:] != q[:-1]]
+        out[s + q[f]] = B[f]
+    return out
+
+
+def _disk(r: int):
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    return (xx * xx + yy * yy) <= r * r + 0.5
+
+
+def _ring(M: _Model, k: int, r: int):
+    """Cells within r of element k but outside it, with the bottom / top z of the nearest element cell."""
+    from scipy import ndimage
+
+    i0, j0, H, W, jj, ii = M.local(k, r + 1)
+    mask = np.zeros((H, W), bool)
+    mask[jj, ii] = True
+    z0 = np.zeros((H, W))
+    z1 = np.zeros((H, W))
+    z0[jj, ii] = M.cz0[k]
+    z1[jj, ii] = M.cz1[k]
+    ring = ndimage.binary_dilation(mask, structure=_disk(r)) & ~mask
+    if not ring.any():
+        return np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
+    _, (nj, ni) = ndimage.distance_transform_edt(~mask, return_indices=True)
+    rj, ri = np.nonzero(ring)
+    cells = (rj + j0).astype(np.int64) * M.nx + (ri + i0)
+    sj, si = nj[rj, ri], ni[rj, ri]
+    return cells, z0[sj, si], z1[sj, si]
+
+
+@dataclass
+class _Supports:
+    cell: list          # per element: support cells (flat)
+    target: list        # per element: target element index or GROUND
+    ground_mask: list   # per element: bool over its own cells, True where it bears on the ground
+    sup_mask: list      # per element: bool over its own cells, True where something is under it
+
+
+def _find_supports(M: _Model) -> _Supports:
+    n = M.n
+    tol_g = float(M.cfg["ground_tol_m"])
+    r = max(1, int(math.ceil(float(M.cfg["side_tol_m"]) / M.step)))
+    qc = np.concatenate(M.cells)
+    qe = np.concatenate([np.full(len(M.cells[k]), k, np.int64) for k in range(n)])
+    qz = np.concatenate(M.cz0)
+    best = _best_support(M, qc, qe, qz)
+    none = best < 0
+    if none.any():
+        x, y = M.xy(qc[none])
+        g = M.ground_top(x, y)
+        on = np.nan_to_num(qz[none] - g, nan=np.inf) <= tol_g
+        b = best[none]
+        b[on] = GROUND
+        best[none] = b
+    bounds = np.r_[0, np.cumsum([len(c) for c in M.cells])]
+    cell, target, gmask, smask = [], [], [], []
+    ring_c, ring_e, ring_z0, ring_z1 = [], [], [], []
+    for k in range(n):
+        rc, rz0, rz1 = _ring(M, k, r)
+        ring_c.append(rc)
+        ring_e.append(np.full(len(rc), k, np.int64))
+        ring_z0.append(rz0)
+        ring_z1.append(rz1)
+    rc = np.concatenate(ring_c)
+    re = np.concatenate(ring_e)
+    rz0 = np.concatenate(ring_z0)
+    rz1 = np.concatenate(ring_z1)
+    rbest = _best_support(M, rc, re, rz0)
+    rb = np.r_[0, np.cumsum([len(c) for c in ring_c])]
+    for k in range(n):
+        b = best[bounds[k]:bounds[k + 1]]
+        own = b != -1
+        rr = rbest[rb[k]:rb[k + 1]]
+        side = rr >= 0
+        c = np.concatenate([M.cells[k][own], ring_c[k][side]])
+        t = np.concatenate([b[own], rr[side]])
+        if len(c) == 0 and M.attached[k]:  # light items hang on whatever they touch
+            allc = np.concatenate([M.cells[k], ring_c[k]])
+            a0 = np.concatenate([M.cz0[k], ring_z0[k]])
+            a1 = np.concatenate([M.cz1[k], ring_z1[k]])
+            hb = _best_support(M, allc, np.full(len(allc), k, np.int64), a0, a1, mode="contact")
+            ok = hb >= 0
+            c, t = allc[ok], hb[ok]
+        cell.append(c)
+        target.append(t)
+        gmask.append(b == GROUND)
+        smask.append(own)
+    _deep_walls(M, cell, target)
+    return _Supports(cell, target, gmask, smask)
+
+
+DEEP_MATS = ("concrete", "masonry", "stone")
+
+
+def _deep_walls(M: _Model, cell: list, target: list) -> None:
+    """Solid walls standing on a slab over supports below act as deep beams: their load goes through the slab
+    straight into those supports, not into the slab between them. Walls that touch at the same level are one
+    assembly (a wall split into pieces, an L at a corner). It qualifies when every part of it on that slab lies
+    within 2 x its height of a point where the slab is supported (clear spans up to 4 x the height, ACI 318
+    9.9.1.1; cantilevered ends up to 2 x). Openings in the walls are not taken into account."""
+    from scipy.spatial import cKDTree
+
+    supported = {}
+    for p in range(M.n):
+        if M.types[p] in PLATE_TYPES and len(cell[p]):
+            own = np.isin(cell[p], M.cells[p]) & (target[p] != -1)
+            supported[p] = np.unique(cell[p][own])
+    cand = [k for k in range(M.n) if M.els[k].type == "wall" and (M.els[k].smat or M.els[k].material) in DEEP_MATS
+            and len(cell[k]) and len(M.cz0[k]) and float(np.median(M.cz1[k] - M.cz0[k])) > 0.5
+            and any(int(t) in supported for t in np.unique(target[k]) if t >= 0)]
+    if not cand:
+        return
+    # assemblies: footprints within one cell of each other, overlapping in height
+    parent = {k: k for k in cand}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    owner = {}
+    for k in cand:
+        for c in M.cells[k]:
+            owner.setdefault(int(c), []).append(k)
+    nx = M.nx
+    zr = {k: (float(np.median(M.cz0[k])), float(np.median(M.cz1[k]))) for k in cand}
+    for k in cand:
+        ring = (M.cells[k][:, None] + np.array([-nx - 1, -nx, -nx + 1, -1, 1, nx - 1, nx, nx + 1])[None, :]).ravel()
+        for c in np.unique(ring):
+            for j in owner.get(int(c), ()):
+                if j != k and min(zr[k][1], zr[j][1]) - max(zr[k][0], zr[j][0]) > 0.3:
+                    parent[find(k)] = find(j)
+    groups = {}
+    for k in cand:
+        groups.setdefault(find(k), []).append(k)
+    for ws in groups.values():
+        h = min(zr[k][1] - zr[k][0] for k in ws)
+        for p in {int(t) for k in ws for t in np.unique(target[k]) if int(t) in supported}:
+            on_c = np.concatenate([cell[k][target[k] == p] for k in ws])
+            if len(on_c) == 0:
+                continue
+            hit = np.unique(on_c[np.isin(on_c, supported[p])])
+            if len(hit) == 0 or len(hit) == len(np.unique(on_c)):
+                continue
+            hx, hy = M.xy(hit)
+            ax_, ay_ = M.xy(on_c)
+            dmax = float(cKDTree(np.column_stack([hx, hy])).query(np.column_stack([ax_, ay_]))[0].max())
+            if dmax > 2.0 * h:
+                continue
+            for k in ws:
+                keep = target[k] != p
+                if keep.all():
+                    continue
+                cell[k] = np.concatenate([cell[k][keep], hit])
+                target[k] = np.concatenate([target[k][keep], np.full(len(hit), p, target[k].dtype)])
+
+
+# ---------------------------------------------------------------- applied loads
+def _live_for(space_type: str, cfg) -> float:
+    lv = cfg["live_kPa"]
+    return float((lv.get("by_space") or {}).get(space_type, lv.get("default", 2.0)))
+
+
+def _snow_at(slope_deg: np.ndarray, cfg) -> np.ndarray:
+    s = cfg["snow"]
+    sk = float(s.get("ground_kPa", 0.0))
+    if sk <= 0:
+        return np.zeros_like(slope_deg)
+    a0, a1 = (float(v) for v in s.get("slope_deg", [30.0, 60.0]))
+    mu = float(s.get("roof_factor", 0.8)) * np.clip((a1 - slope_deg) / max(a1 - a0, 1e-6), 0.0, 1.0)
+    val = np.maximum(mu * sk, float(s.get("min_kPa", 0.0)) * (mu > 0))
+    flat = np.tan(np.radians(slope_deg)) < float(s.get("flat_max_slope", 0.03))
+    return val + np.where(flat, float(s.get("flat_extra_kPa", 0.0)), 0.0)
+
+
+def _space_cells(M: _Model, poly):
+    from shapely import contains_xy
+
+    x0, y0, x1, y1 = poly.bounds
+    i0 = max(0, int((x0 - M.x0) / M.step) - 1)
+    i1 = min(M.nx - 1, int((x1 - M.x0) / M.step) + 1)
+    j0 = max(0, int((y0 - M.y0) / M.step) - 1)
+    j1 = min(M.ny - 1, int((y1 - M.y0) / M.step) + 1)
+    if i1 < i0 or j1 < j0:
+        return np.zeros(0, np.int64)
+    I, J = np.meshgrid(np.arange(i0, i1 + 1), np.arange(j0, j1 + 1))
+    cells = (J * M.nx + I).ravel().astype(np.int64)
+    x, y = M.xy(cells)
+    return cells[contains_xy(poly, x, y)]
+
+
+def _floor_at(M: _Model, cells, elev: float, lo: float, hi: float, types=FLOOR_SURFACES):
+    """Per cell: the element (or -1) whose top surface lies in [elev + lo, elev + hi], the one closest to elev
+    from below first; and that top z."""
+    el = np.full(len(cells), -1, np.int64)
+    zt = np.full(len(cells), np.nan)
+    if len(cells) == 0:
+        return el, zt
+    q, k = M.pairs(cells)
+    if len(q) == 0:
+        return el, zt
+    B = M.IE[k]
+    z1 = M.Z1[k]
+    tmask = np.isin(M.types[B], list(types))
+    ok = tmask & (z1 >= elev + lo) & (z1 <= elev + hi)
+    q, B, z1 = q[ok], B[ok], z1[ok]
+    key = np.where(z1 <= elev + 0.05, elev - z1, 10.0 + z1 - elev)
+    o = np.lexsort((key, q))
+    q, B, z1 = q[o], B[o], z1[o]
+    f = np.r_[True, q[1:] != q[:-1]] if len(q) else np.zeros(0, bool)
+    el[q[f]] = B[f]
+    zt[q[f]] = z1[f]
+    return el, zt
+
+
+def _applied_loads(M: _Model, sub, cfg, notes: list):
+    """Per element per cell (kN): own dead, live (imposed + water), snow."""
+    n = M.n
+    ca = M.cell_area
+    dead = []
+    live = [np.zeros(len(M.cells[k])) for k in range(n)]
+    snow = [np.zeros(len(M.cells[k])) for k in range(n)]
+    for k in range(n):
+        t = M.ct[k]
+        w = t / t.sum() if t.sum() > 0 else np.full(len(t), 1.0 / len(t))
+        dead.append(M.els[k].weight * w)
+        if M.els[k].water_kN > 0:
+            live[k] += M.els[k].water_kN * w
+    covered = {}  # (elem, cell) -> live already applied
+
+    def add(elems, cells, q, arr):
+        for k in np.unique(elems):
+            cs = cells[elems == k]
+            idx = np.clip(np.searchsorted(M.cells[k], cs), 0, len(M.cells[k]) - 1)
+            good = M.cells[k][idx] == cs
+            np.add.at(arr[k], idx[good], q * ca)
+
+    levels_with_polys = set()
+    n_missing = 0
+    live_floorless = 0.0
+    for sp in sub.spaces.values():
+        elev = sub.elevation(sp.level)
+        if sp.polygon is None or not math.isfinite(elev):
+            n_missing += 1
+            continue
+        levels_with_polys.add(sp.level)
+        cells = _space_cells(M, sp.polygon)
+        if len(cells) == 0:
+            continue
+        hi = 4.0 if sp.type in ("stair", "ramp") else 0.35
+        el, _ = _floor_at(M, cells, elev, -0.35, hi)
+        q = _live_for(sp.type, cfg)
+        ok = el >= 0
+        live_floorless += float((~ok).sum()) * ca * q
+        for kk, cc in zip(el[ok], cells[ok]):
+            covered[(int(kk), int(cc))] = q
+        add(el[ok], cells[ok], q, live)
+    # levels with rooms but no room polygons: the default floor load on slabs at that level
+    # (a level with no spaces at all is a roof: it gets the roof load and snow below)
+    qd = float(cfg["live_kPa"].get("default", 2.0))
+    levels_with_spaces = {sp.level for sp in sub.spaces.values()}
+    for lid, lv in sub.levels.items():
+        if lid in levels_with_polys or lid not in levels_with_spaces:
+            continue
+        e = _num(lv.get("elevation"), np.nan)
+        if not math.isfinite(e):
+            continue
+        for k in range(n):
+            if M.els[k].type not in ("slab", "stair", "ramp"):
+                continue
+            sel = np.abs(M.cz1[k] - e) <= 0.35
+            for c in M.cells[k][sel]:
+                covered[(k, int(c))] = qd
+            live[k][sel] += qd * ca
+    # exposed tops: roof imposed load or snow
+    o = np.lexsort((M.Z1, M.IC))
+    last = np.r_[M.IC[o][1:] != M.IC[o][:-1], True]
+    o = o[last]
+    tc, te, tz, tn = M.IC[o], M.IE[o], M.Z1[o], M.NT[o]
+    exp_ok = np.isin(M.types[te], list(SNOW_TYPES))
+    tc, te, tz, tn = tc[exp_ok], te[exp_ok], tz[exp_ok], tn[exp_ok]
+    if len(tc):
+        x, y = M.xy(tc)
+        g = M.ground_top(x, y)
+        above = np.nan_to_num(tz - g, nan=10.0) > 0.3
+        tc, te, tn = tc[above], te[above], tn[above]
+    slope = np.degrees(np.arccos(np.clip(tn, 0.0, 1.0)))
+    s_val = _snow_at(slope, cfg)
+    q_roof = float(cfg["live_kPa"].get("roof", 0.6))
+    roof_area = 0.0
+    for k in np.unique(te):
+        sel = te == k
+        cells = tc[sel]
+        idx = np.clip(np.searchsorted(M.cells[k], cells), 0, len(M.cells[k]) - 1)
+        good = M.cells[k][idx] == cells
+        idx, sv, cells = idx[good], s_val[sel][good], cells[good]
+        qexist = np.array([covered.get((int(k), int(c)), -1.0) for c in cells])
+        bare = qexist < 0
+        qr = q_roof if M.els[k].type in ("roof", "slab", "stair", "ramp") else 0.0  # maintenance load on roofs only
+        if qr > 0:
+            roof_area += float(bare.sum()) * ca
+            np.add.at(live[k], idx[bare], qr * ca)
+        qbase = np.where(bare, qr, qexist)
+        np.add.at(snow[k], idx, np.maximum(0.0, sv - qbase) * ca)
+    if n_missing:
+        notes.append(f"{n_missing} space(s) without a plan polygon or level: no imposed load placed for them")
+    if live_floorless > 1.0:
+        notes.append(f"{live_floorless:.0f} kN of imposed load over parts of rooms with no floor found under them")
+    return dead, live, snow, roof_area
+
+
+# ---------------------------------------------------------------- takedown
+@dataclass
+class Takedown:
+    """Loads (kN) and pressures (kPa) for each element. Components are (dead, live, snow)."""
+    elements: dict
+    foundations: dict
+    totals: dict
+    notes: list
+    grid_m: float
+    model: object = None
+    supports: object = None
+    applied: object = None
+    received: object = None
+    ground_load: object = None
+
+
+def _takedown(M: _Model, S: _Supports, sub, cfg) -> Takedown:
+    from scipy.spatial import cKDTree
+
+    n = M.n
+    notes: list = []
+    dead, live, snow, roof_area = _applied_loads(M, sub, cfg, notes)
+    applied = [np.column_stack([dead[k], live[k], snow[k]]) for k in range(n)]
+    pending = [a.copy() for a in applied]
+    received = [np.zeros((len(M.cells[k]), 3)) for k in range(n)]
+    out_total = np.zeros((n, 3))
+    ground_cells = [np.zeros(0, np.int64) for _ in range(n)]
+    ground_load = [np.zeros((0, 3)) for _ in range(n)]
+    edges: list[dict] = [dict() for _ in range(n)]
+    floating = np.zeros(3)
+    # processing order: Kahn on A -> B (A rests on B); cycles broken by height
+    succ = [set(int(t) for t in np.unique(S.target[k]) if t >= 0 and t != k) for k in range(n)]
+    indeg = np.zeros(n, int)
+    for k in range(n):
+        for t in succ[k]:
+            indeg[t] += 1
+    zmed = np.array([float(np.median(M.cz0[k])) for k in range(n)])
+    order, done = [], np.zeros(n, bool)
+    ready = sorted([k for k in range(n) if indeg[k] == 0], key=lambda k: -zmed[k])
+    while len(order) < n:
+        if not ready:
+            rest = [k for k in range(n) if not done[k]]
+            ready = [max(rest, key=lambda k: zmed[k])]
+        k = ready.pop(0)
+        if done[k]:
+            continue
+        done[k] = True
+        order.append(k)
+        for t in succ[k]:
+            indeg[t] -= 1
+            if indeg[t] <= 0 and not done[t]:
+                ready.append(t)
+        ready.sort(key=lambda k: -zmed[k])
+    # A load must never travel back up: drop every support edge to an element earlier in the order (a cycle,
+    # e.g. a slab and a fixture touching at its underside). Otherwise the load circulates and is counted again on
+    # each sweep. An element left with no support sends its load nowhere (counted as floating).
+    pos = np.empty(n, int)
+    pos[np.array(order)] = np.arange(n)
+    cut = 0
+    for k in range(n):
+        st = S.target[k]
+        up = (st >= 0) & (pos[np.maximum(st, 0)] < pos[k])
+        if up.any():
+            cut += 1
+            S.cell[k], S.target[k] = S.cell[k][~up], st[~up]
+    if cut:
+        notes.append(f"{cut} element(s) touched an element above them in the load order; those contacts carry nothing")
+    trees = {}
+    recv_pp = [dict() for _ in range(n)]    # plate -> plate transfers, by source (for plate groups)
+    for _sweep in range(40):
+        moved = False
+        for k in order:
+            P = pending[k]
+            if not P.any():
+                continue
+            moved = True
+            pending[k] = np.zeros_like(P)
+            sc, st = S.cell[k], S.target[k]
+            if len(sc) == 0:
+                floating += P.sum(0)
+                continue
+            if k not in trees:
+                sx, sy = M.xy(sc)
+                trees[k] = cKDTree(np.column_stack([sx, sy]))
+            cx, cy = M.xy(M.cells[k])
+            _, nearest = trees[k].query(np.column_stack([cx, cy]))
+            dl = np.zeros((len(sc), 3))
+            for c in range(3):
+                dl[:, c] = np.bincount(nearest, weights=P[:, c], minlength=len(sc))
+            out_total[k] += P.sum(0)
+            hit = dl.sum(1) > 0
+            for t in np.unique(st[hit]):
+                sel = hit & (st == t)
+                load = dl[sel]
+                edges[k][int(t)] = edges[k].get(int(t), 0.0) + float(load.sum())
+                if t == GROUND:
+                    ground_cells[k] = np.r_[ground_cells[k], sc[sel]]
+                    ground_load[k] = np.vstack([ground_load[k], load])
+                    continue
+                idx = np.clip(np.searchsorted(M.cells[t], sc[sel]), 0, len(M.cells[t]) - 1)
+                bad = M.cells[t][idx] != sc[sel]
+                if bad.any():
+                    bx, by = M.xy(sc[sel][bad])
+                    tx, ty = M.xy(M.cells[t])
+                    _, nn = cKDTree(np.column_stack([tx, ty])).query(np.column_stack([bx, by]))
+                    idx[bad] = nn
+                for c in range(3):
+                    np.add.at(pending[t][:, c], idx, load[:, c])
+                    np.add.at(received[t][:, c], idx, load[:, c])
+                if M.types[k] in PLATE_TYPES and M.types[t] in PLATE_TYPES:
+                    rp = recv_pp[int(t)].setdefault(k, np.zeros((len(M.cells[t]), 3)))
+                    for c in range(3):
+                        np.add.at(rp[:, c], idx, load[:, c])
+        if not moved:
+            break
+    unresolved = np.sum([p.sum(0) for p in pending], axis=0)
+    # merge duplicate ground cells
+    for k in range(n):
+        if len(ground_cells[k]):
+            u, inv = np.unique(ground_cells[k], return_inverse=True)
+            gl = np.zeros((len(u), 3))
+            for c in range(3):
+                gl[:, c] = np.bincount(inv, weights=ground_load[k][:, c], minlength=len(u))
+            ground_cells[k], ground_load[k] = u, gl
+    grounded = _grounded(n, S)
+    elements = {}
+    for k in range(n):
+        el = M.els[k]
+        a = applied[k].sum(0)
+        elements[el.id] = {
+            "type": el.type, "material": el.material, "solid": el.solid, "volume_m3": round(el.volume, 4),
+            "unit_weight_kN_m3": round(el.gamma, 3), "weight_kN": round(el.weight, 3),
+            "applied_kN": [round(float(v), 3) for v in a],
+            "received_kN": [round(float(v), 3) for v in received[k].sum(0)],
+            "carried_kN": round(float(out_total[k].sum()), 3),
+            "carried": [round(float(v), 3) for v in out_total[k]],
+            "supports": {("ground" if t == GROUND else M.ids[t]): round(v, 3) for t, v in edges[k].items()},
+            "grounded": bool(grounded[k]),
+            "flags": list(el.flags),
+        }
+    tot_dead = float(sum(a[:, 0].sum() for a in applied))
+    totals = {
+        "dead_kN": tot_dead, "live_kN": float(sum(a[:, 1].sum() for a in applied)),
+        "snow_kN": float(sum(a[:, 2].sum() for a in applied)),
+        "water_kN": float(sum(el.water_kN for el in M.els)),
+        "ground_kN": float(sum(g.sum() for g in ground_load)),
+        "floating_kN": float(floating.sum()), "unresolved_kN": float(unresolved.sum()),
+        "roof_area_m2": roof_area,
+        "grounded_weight_fraction": float(sum(M.els[k].weight for k in range(n) if grounded[k])
+                                          / max(1e-9, sum(el.weight for el in M.els))),
+    }
+    td = Takedown(elements, {}, totals, notes, M.step, M, S, applied, received,
+                  (ground_cells, ground_load))
+    td._grounded = grounded
+    td._recv_pp = recv_pp
+    return td
+
+
+def _grounded(n: int, S: _Supports) -> np.ndarray:
+    g = np.array([bool(np.any(S.target[k] == GROUND)) for k in range(n)])
+    rev = [[] for _ in range(n)]
+    for k in range(n):
+        for t in np.unique(S.target[k]):
+            if t >= 0 and t != k:
+                rev[int(t)].append(k)
+    stack = [k for k in range(n) if g[k]]
+    while stack:
+        t = stack.pop()
+        for k in rev[t]:
+            if not g[k]:
+                g[k] = True
+                stack.append(k)
+    return g
+
+
+# ---------------------------------------------------------------- foundations
+def _E_kPa(smat, cfg, effective=True) -> float:
+    E = float(cfg["E_GPa"].get(smat or "", cfg["E_GPa"].get("masonry", 5.0))) * 1e6
+    if effective:
+        E *= float((cfg.get("E_eff_factor") or {}).get(smat or "", 1.0))
+    return E
+
+
+def _is_rock(name: str, cfg) -> bool:
+    low = (name or "").lower()
+    return any(w in low for w in cfg["foundations"].get("rock_words", []))
+
+
+def _foundations(td: Takedown, site, cfg):
+    """Bearing pressure and depth under every element that delivers load to the ground.
+
+    Loads reaching the ground are summed on blocks of `block_m`, spread by a Gaussian of the Winkler
+    characteristic length (E I / k)^1/4 of the element (normalised so the total is kept and nothing
+    leaves the base), and compared block by block with the site's allowable pressure at the base."""
+    from scipy import ndimage
+
+    M = td.model
+    fc = cfg["foundations"]
+    gcells, gload = td.ground_load
+    k_sub = float(fc.get("subgrade_k_MN_m3", 30.0)) * 1000.0  # kN/m3
+    block = max(M.step, float(fc.get("block_m", 0.25)))
+    zero_at = float(fc.get("overload_zero_at", 2.0))
+    dz = float(fc.get("depth_zero_at_fraction", 0.5))
+    by_layer = {str(k): float(v) for k, v in (fc.get("allowable_by_layer") or {}).items()}  # report's zone values
+    tol_g = float(cfg["ground_tol_m"])   # the same tolerance that decided the element bears on the ground
+    near_m = float(fc.get("zone_near_m", 10.0))   # ground just outside the surveyed zones: nearest zone's
+    res = {}
+    for k in range(M.n):
+        cells = gcells[k]
+        if len(cells) == 0:
+            continue
+        el = M.els[k]
+        L = gload[k].sum(1)
+        if L.sum() <= 0:
+            continue
+        idx = np.clip(np.searchsorted(M.cells[k], cells), 0, len(M.cells[k]) - 1)
+        zb = M.cz0[k][idx]
+        t_med = float(np.median(M.ct[k][idx])) * el.struct_frac
+        E = _E_kPa(el.smat or "concrete", cfg)
+        ell = min(float(fc.get("max_spread_m", 4.0)), (E * max(t_med, 0.05) ** 3 / 12.0 / k_sub) ** 0.25)
+        x, y = M.xy(cells)
+        bi = np.floor((x - M.x0) / block).astype(np.int64)
+        bj = np.floor((y - M.y0) / block).astype(np.int64)
+        key = bj * 10_000_000 + bi
+        ub, inv = np.unique(key, return_inverse=True)
+        cnt = np.bincount(inv).astype(float)
+        bload = np.bincount(inv, weights=L)
+        ubi, ubj = ub % 10_000_000, ub // 10_000_000
+        sig = max(ell / block, 0.5)
+        pad = int(3 * sig) + 2
+        i0, j0 = int(ubi.min()) - pad, int(ubj.min()) - pad
+        H, W = int(ubj.max()) - j0 + 1 + pad, int(ubi.max()) - i0 + 1 + pad
+        cgrid = np.zeros((H, W))
+        lgrid = np.zeros((H, W))
+        cgrid[ubj - j0, ubi - i0] = cnt
+        lgrid[ubj - j0, ubi - i0] = bload
+        den = ndimage.gaussian_filter(cgrid, sig, mode="constant", truncate=3.0)
+        spread = cgrid * ndimage.gaussian_filter(np.divide(lgrid, den, out=np.zeros_like(lgrid), where=den > 1e-12),
+                                                 sig, mode="constant", truncate=3.0)
+        bl = spread[ubj - j0, ubi - i0]                       # kN per block after spreading
+        bp = bl / (cnt * M.cell_area)                          # kPa per block
+        bx = np.bincount(inv, weights=x) / cnt
+        by = np.bincount(inv, weights=y) / cnt
+        bz = np.bincount(inv, weights=zb) / cnt
+        bdepth = np.bincount(inv, weights=M.ground_top(x, y) - zb) / cnt
+        allow = np.full(len(ub), np.nan)
+        mind = np.full(len(ub), np.nan)
+        rock = np.zeros(len(ub), bool)
+        names = []
+        for b in range(len(ub)):
+            try:
+                a, name = site.bearing_at(bx[b], by[b], bz[b], tol=tol_g, near_m=near_m) if site is not None \
+                    else (None, "no site")
+            except Exception as exc:
+                a, name = None, f"site error {type(exc).__name__}"
+            if a is None and str(name) in by_layer:
+                a = by_layer[str(name)]
+            allow[b] = np.nan if a is None else float(a)
+            names.append(str(name))
+            rock[b] = a is not None and _is_rock(name, cfg)
+            try:
+                md = site.min_footing_depth(bx[b], by[b]) if site is not None else None
+            except Exception:
+                md = None
+            mind[b] = np.nan if md is None else float(md)
+        noa = np.isnan(allow)
+        ratio = np.where(noa, np.inf, bp / np.where(noa, 1.0, allow))
+        sc = np.where(ratio <= 1.0, 1.0, np.where(noa, 0.0, np.clip((zero_at - ratio) / (zero_at - 1.0), 0, 1)))
+        need = ~np.isnan(mind) & ~rock
+        req = np.nan_to_num(mind)
+        dsc = np.where(need, np.clip((bdepth - dz * req) / np.maximum((1 - dz) * req, 1e-6), 0.0, 1.0), 1.0)
+        lay_load: dict = {}
+        for nm, v in zip(names, bl):
+            lay_load[nm] = lay_load.get(nm, 0.0) + float(v)
+        layer = max(lay_load, key=lay_load.get)
+        length = float(np.max(M.cz1[k])) - float(np.min(zb))
+        span = min(float(np.ptp(x)), float(np.ptp(y))) + M.step
+        is_pile = el.type == "foundation" and ("pile" in el.id.lower() or (
+            length >= float(fc.get("pile_min_length_m", 3.0)) and length >= 5 * span))
+        wsum = max(float(bl.sum()), 1e-12)
+        res[el.id] = {
+            "k": k, "type": el.type, "base_area_m2": round(len(cells) * M.cell_area, 4),
+            "load_kN": round(float(L.sum()), 3),
+            "mean_kPa": round(float(L.sum() / (len(cells) * M.cell_area)), 2),
+            "peak_kPa": round(float(bp.max()), 2),
+            "allowable_kPa": None if noa.all() else round(float(np.nanmin(allow)), 1),
+            "layer": layer, "layers": {a: round(v, 2) for a, v in lay_load.items()},
+            "z_base": round(float(np.median(zb)), 3), "depth_m": round(float(np.median(bdepth)), 3),
+            "min_depth_m": None if np.isnan(mind).all() else round(float(np.nanmax(mind)), 3),
+            "bearing_score": float(np.sum(sc * bl) / wsum),
+            "depth_score": float(np.sum(dsc * bl) / wsum),
+            "depth_checked": bool(need.any()),
+            "spread_m": round(ell, 2), "pile": bool(is_pile), "received_kN": round(float(td.received[k].sum()), 3),
+            "_bx": bx, "_by": by, "_bp": bp, "_bl": bl,
+        }
+    td.foundations = res
+    return res
+
+
+def _bearing_scored(f: dict) -> bool:
+    """Floors and paving on grade that carry nothing but themselves and their room are not footings."""
+    if f["type"] in ("slab", "site", "stair", "ramp"):
+        return f["received_kN"] > 0.10 * f["load_kN"]
+    return True
+
+
+# ---------------------------------------------------------------- public API
+def load_takedown(sub, site, spec) -> Takedown:
+    """Per-element loads (applied, received, carried; kN) and per-foundation pressures (kPa), cached on sub."""
+    cfg = _cfg(spec)
+    key = json.dumps(cfg, sort_keys=True, default=str)
+    cache = getattr(sub, "_structure_cache", None)
+    if cache is not None and cache[0] == key and cache[1] is site:
+        return cache[2]
+    M = _Model(sub, site, cfg)
+    S = _find_supports(M)
+    td = _takedown(M, S, sub, cfg)
+    _foundations(td, site, cfg)
+    try:
+        sub._structure_cache = (key, site, td)
+    except Exception:
+        pass
+    return td
+
+
+def run(sub, site, spec) -> list:
+    cfg = _cfg(spec)
+    W = cfg.get("weights") or {}
+    checks: list = []
+
+    def wt(name, default):
+        return float(W.get(name, default))
+
+    try:
+        td = load_takedown(sub, site, spec)
+    except Exception as exc:
+        msg = f"structural model failed: {type(exc).__name__}: {exc}"[:300]
+        return [Check("Load path to the ground", GROUP, 0.0, msg, wt("load_path", 1.0), source="regulations A")]
+    steps = [
+        ("weight", 0.0, _check_weight), ("load_path", 1.0, _check_load_path), ("spans", None, _check_spans),
+        ("compression", 1.0, _check_compression), ("bearing", 2.0, _check_bearing),
+        ("depth", 1.0, _check_depth), ("differential", 1.0, _check_differential), ("cliff", 0.5, _check_cliff),
+        ("flood", 2.0, _check_flood), ("floodway", 1.0, _check_floodway), ("ground_floor", 1.0, _check_ground_floor),
+        ("lateral", None, _check_lateral), ("wind", 1.0, _check_wind),
+    ]
+    for name, w, fn in steps:
+        try:
+            got = fn(td, sub, site, cfg)
+            for c in (got if isinstance(got, list) else [got]):
+                if c is None:
+                    continue
+                if c.name in W:
+                    c.weight = float(W[c.name])
+                checks.append(c)
+        except Exception as exc:
+            checks.append(Check(f"{name}: check failed", GROUP, 0.0, f"{type(exc).__name__}: {exc}"[:300],
+                                wt(name, w if w is not None else 1.0)))
+    return checks
+
+
+def _na(name: str, detail: str, source: str = "regulations A") -> Check:
+    return Check(name, GROUP, 1.0, "not applicable: " + detail, 0.0, source=source)
+
+
+def _fmt_ids(items, n=6) -> str:
+    items = list(items)
+    s = ", ".join(items[:n])
+    return s + (f" (+{len(items) - n} more)" if len(items) > n else "")
+
+
+# ---------------------------------------------------------------- 1 weight
+def _check_weight(td: Takedown, sub, site, cfg) -> Check:
+    T = td.totals
+    M = td.model
+    by_mat: dict = {}
+    for el in M.els:
+        by_mat[el.material or "-"] = by_mat.get(el.material or "-", 0.0) + el.weight
+    open_ids = [el.id for el in M.els if not el.solid and el.type not in ("glazing", "door")]
+    unknown = sorted({el.id for el in M.els if any("unknown" in f for f in el.flags)})
+    claim = ((sub.design or {}).get("claims") or {}).get("self_weight_kN")
+    mats = ", ".join(f"{m} {v:.0f}" for m, v in sorted(by_mat.items(), key=lambda kv: -kv[1])[:6])
+    d = (f"self-weight {T['dead_kN']:.0f} kN ({mats}); imposed {T['live_kN']:.0f} kN incl. water "
+         f"{T['water_kN']:.0f} kN; snow {T['snow_kN']:.0f} kN; roof area {T['roof_area_m2']:.0f} m2. "
+         f"Claimed self_weight_kN: {claim if claim is not None else 'none'}.")
+    if open_ids:
+        d += f" Open meshes estimated: {_fmt_ids(open_ids)}."
+    if unknown:
+        d += f" Unknown materials: {_fmt_ids(unknown)}."
+    if td.notes:
+        d += " " + " ".join(td.notes)
+    if M.coarsened:
+        d += f" Grid coarsened to {M.step:.3f} m."
+    return Check("Weight and loads (informative)", GROUP, 1.0, d, 0.0, value=T["dead_kN"], source="regulations A")
+
+
+# ---------------------------------------------------------------- 2 load path
+def _check_load_path(td: Takedown, sub, site, cfg) -> Check:
+    M = td.model
+    g = td._grounded
+    tot = sum(el.weight for el in M.els)
+    frac = sum(M.els[k].weight for k in range(M.n) if g[k]) / max(tot, 1e-9)
+    floating = sorted(((M.els[k].weight, M.els[k].id) for k in range(M.n) if not g[k]), reverse=True)
+    d = f"{frac:.1%} of {tot:.0f} kN of self-weight has a continuous load path to the ground"
+    if floating:
+        d += f"; not carried: " + ", ".join(f"{i} ({w:.0f} kN)" for w, i in floating[:8])
+        if len(floating) > 8:
+            d += f" (+{len(floating) - 8} more)"
+    T = td.totals
+    if T["unresolved_kN"] > 1:
+        d += f"; {T['unresolved_kN']:.0f} kN circulates in a support loop"
+    # Fails when a wall or column, or another structural or heavy element (a water tank) that touches nothing
+    # carried, has no path. Things fixed to the side of a carried wall, column, beam or slab (cantilevered
+    # treads, a canopy, a wall-hung basin) are carried by that fixing, which the model does not draw: they
+    # need a fixing detail but are not a missing load path. Light fittings are a drawing slip either way.
+    heavy = float(cfg.get("load_path_heavy_kN", 5.0))
+    need = [k for k in range(M.n) if not g[k] and (M.els[k].type in PATH_TYPES or M.els[k].weight >= heavy)]
+    hung = _hung_from(M, g, [k for k in need if M.els[k].type not in BEARING_ONLY])
+    bad = [M.els[k].id for k in need if k not in hung]
+    ok = not bad and T["unresolved_kN"] <= heavy
+    if hung:
+        d += "; fixed to the side of a carried element (needs a fixing detail): " + ", ".join(
+            f"{M.els[k].id} on {h}" for k, h in list(hung.items())[:6]) + (f" (+{len(hung) - 6} more)" if len(hung) > 6 else "")
+    if bad:
+        d += "; no path at all: " + ", ".join(bad[:8]) + (f" (+{len(bad) - 8} more)" if len(bad) > 8 else "")
+    elif floating:
+        d += " (no structural element without a path)"
+    return Check("Load path to the ground", GROUP, frac, d, 1.0, value=frac, source="regulations A", passed=ok)
+
+
+def _hung_from(M, g, ks) -> dict:
+    """{k: host id} for elements k that touch the side of a carried wall, column, beam, slab, roof or footing:
+    a raster cell of k next to (or on) a cell of the host, with their height ranges overlapping there."""
+    hosts = [j for j in range(M.n) if g[j] and M.els[j].type in HOST_TYPES and len(M.cells[j])]
+    ks = [k for k in ks if len(M.cells[k])]
+    if not hosts or not ks:
+        return {}
+    cells = np.concatenate([M.cells[j] for j in hosts])
+    z0 = np.concatenate([M.cz0[j] for j in hosts])
+    z1 = np.concatenate([M.cz1[j] for j in hosts])
+    own = np.concatenate([np.full(len(M.cells[j]), j) for j in hosts])
+    o = np.argsort(cells, kind="stable")
+    cells, z0, z1, own = cells[o], z0[o], z1[o], own[o]
+    nx = M.nx
+    off = np.array([0, -nx - 1, -nx, -nx + 1, -1, 1, nx - 1, nx, nx + 1])
+    out = {}
+    for k in ks:
+        q = (M.cells[k][:, None] + off[None, :]).ravel()
+        qz0, qz1 = np.repeat(M.cz0[k], len(off)), np.repeat(M.cz1[k], len(off))
+        lo, hi = np.searchsorted(cells, q, "left"), np.searchsorted(cells, q, "right")
+        for i in np.flatnonzero(hi > lo):
+            t = np.arange(lo[i], hi[i])
+            hit = t[(np.minimum(qz1[i], z1[t]) - np.maximum(qz0[i], z0[t])) > -0.05]
+            if len(hit):
+                out[k] = M.els[int(own[hit[0]])].id
+                break
+    return out
+
+
+# ---------------------------------------------------------------- 3 spans and deflection
+_TWOWAY = (np.array([1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 3.0, 4.0, 100.0]),
+           np.array([0.624, 0.642, 0.682, 0.725, 0.765, 0.827, 0.951, 0.988, 1.0]))
+
+
+def _scan(inside: np.ndarray, support: np.ndarray):
+    """Row scan (axis 1): nearest support left/right inside the run of element cells, and the run's edges."""
+    H, W = inside.shape
+    valid = inside | support
+    idx = np.broadcast_to(np.arange(W), (H, W))
+    big = W + 10
+    a = np.where(support | ~valid, idx, -1)
+    la = np.maximum.accumulate(a, axis=1)
+    lsup = np.where((la >= 0) & np.take_along_axis(support, np.clip(la, 0, W - 1), 1), la, -1)
+    b = np.where(support | ~valid, idx, big)
+    rb = np.flip(np.minimum.accumulate(np.flip(b, 1), axis=1), 1)
+    rsup = np.where((rb < big) & np.take_along_axis(support, np.clip(rb, 0, W - 1), 1), rb, big)
+    el = np.maximum.accumulate(np.where(~valid, idx, -1), axis=1) + 1
+    er = np.flip(np.minimum.accumulate(np.flip(np.where(~valid, idx, W), 1), axis=1), 1) - 1
+    return lsup, rsup, el, er, big
+
+
+def _strips(inside, support, comps: dict, t, cosb, step):
+    """One direction (rows). Returns per-cell dict: kind (0 none, 1 support, 2 span, 3 cantilever), length (m),
+    backspan (m), equivalent loads for deflection and for moment per component, mean thickness, mean cos."""
+    H, W = inside.shape
+    lsup, rsup, el, er, big = _scan(inside, support)
+    jj, ii = np.nonzero(inside)
+    out = {"kind": np.zeros(len(jj), np.int8), "L": np.full(len(jj), np.inf), "back": np.full(len(jj), np.inf),
+           "t": np.zeros(len(jj)), "cos": np.ones(len(jj))}
+    for c in comps:
+        out["wd_" + c] = np.zeros(len(jj))
+        out["wm_" + c] = np.zeros(len(jj))
+    sup_here = support[jj, ii]
+    L_, R_ = lsup[jj, ii], rsup[jj, ii]
+    E_, Rr = el[jj, ii], er[jj, ii]
+    hasL, hasR = L_ >= 0, R_ < big
+    kind = np.where(sup_here, 1, np.where(hasL & hasR, 2, np.where(hasL | hasR, 3, 0))).astype(np.int8)
+    out["kind"] = kind
+    span = kind == 2
+    cr = (kind == 3) & hasL      # support on the left, free edge on the right
+    cl = (kind == 3) & ~hasL     # support on the right
+    n = np.ones(len(jj))
+    xi = np.zeros(len(jj))
+    keyv = np.full(len(jj), -1, np.int64)
+    n[span] = (R_ - L_)[span]
+    xi[span] = np.minimum(ii - L_, R_ - ii)[span] / n[span]
+    keyv[span] = (jj * W + L_)[span]
+    n[cr] = (Rr - L_ + 0.5)[cr]
+    xi[cr] = (ii - L_)[cr] / n[cr]
+    keyv[cr] = (H * W + jj * W + L_)[cr]
+    n[cl] = (R_ - E_ + 0.5)[cl]
+    xi[cl] = (R_ - ii)[cl] / n[cl]
+    keyv[cl] = (2 * H * W + jj * W + R_)[cl]
+    out["L"] = np.where(kind >= 2, n * step, np.where(kind == 1, 0.0, np.inf))
+    back = np.full(len(jj), np.inf)
+    back[cr] = ((L_ - E_) + 0.5)[cr] * step
+    back[cl] = ((Rr - R_) + 0.5)[cl] * step
+    out["back"] = back
+    out["_lsup"], out["_rsup"] = L_, R_
+    m = keyv >= 0
+    if m.any():
+        uk, inv = np.unique(keyv[m], return_inverse=True)
+        xs = xi[m]
+        fs = np.where(span[m], 1.6 * xs * (3 - 4 * xs * xs), (4.0 / 3.0) * xs * xs * (3 - xs))
+        hs = np.where(span[m], 4 * xs, 2 * xs)
+        nn = n[m]
+        cnt = np.bincount(inv, minlength=len(uk))
+        for c, arr in comps.items():
+            v = arr[jj[m], ii[m]]
+            out["wd_" + c][m] = (np.bincount(inv, weights=v * fs / nn, minlength=len(uk)))[inv]
+            out["wm_" + c][m] = (np.bincount(inv, weights=v * hs / nn, minlength=len(uk)))[inv]
+        out["t"][m] = (np.bincount(inv, weights=t[jj[m], ii[m]], minlength=len(uk)) / cnt)[inv]
+        out["cos"][m] = (np.bincount(inv, weights=cosb[jj[m], ii[m]], minlength=len(uk)) / cnt)[inv]
+    return out
+
+
+def _element_spans(td: Takedown, k: int, cfg, need_back=False):
+    from scipy import ndimage
+
+    M = td.model
+    S = td.supports
+    el = M.els[k]
+    r = max(1, int(math.ceil(float(cfg["side_tol_m"]) / M.step)))
+    cells = M.cells[k]
+    i0, j0, H, W, jj, ii = M.local(k, r + 1)
+    inside = np.zeros((H, W), bool)
+    inside[jj, ii] = True
+    support = np.zeros((H, W), bool)
+    gsup = np.zeros((H, W), bool)
+    sc, st = S.cell[k], S.target[k]
+    if len(sc):
+        si, sj = sc % M.nx - i0, sc // M.nx - j0
+        ok = (si >= 0) & (si < W) & (sj >= 0) & (sj < H)
+        support[sj[ok], si[ok]] = True
+        gsup[sj[ok & (st == GROUND)], si[ok & (st == GROUND)]] = True
+    ca = M.cell_area
+    own = td.applied[k]
+    rec = td.received[k]
+    comps = {}
+    spread = float(cfg["deflection"].get("lateral_spread_m", 0.6)) / M.step
+    msk = inside.astype(float)
+    den = ndimage.gaussian_filter(msk, spread, mode="constant") if spread > 0 else msk
+
+    def field_(vals, smooth):
+        a = np.zeros((H, W))
+        a[jj, ii] = vals / ca
+        if smooth and spread > 0:
+            a = ndimage.gaussian_filter(np.divide(a, den, out=np.zeros_like(a), where=den > 1e-12), spread,
+                                        mode="constant") * inside
+        return a
+
+    comps["self"] = field_(own[:, 0], False)
+    comps["D"] = field_(rec[:, 0], True)
+    comps["L"] = field_(own[:, 1] + rec[:, 1], True)
+    comps["S"] = field_(own[:, 2] + rec[:, 2], True)
+    t = np.zeros((H, W))
+    tt = M.ct[k] * el.struct_frac
+    if el.type == "stair":
+        tt = np.full(len(tt), float(np.percentile(tt, 10)))
+    t[jj, ii] = tt
+    cosb = np.ones((H, W))
+    cosb[jj, ii] = np.clip(M.cnb[k], 0.2, 1.0)
+    dx = _strips(inside, support, comps, t, cosb, M.step)
+    dy = _strips(inside.T, support.T, {c: a.T for c, a in comps.items()}, t.T, cosb.T, M.step)
+    # dy is in the transposed raster's order: map it to dx's (row-major) order
+    yi, yj = np.nonzero(inside.T)          # (i, j) of each dy cell
+    jx, ix = np.nonzero(inside)
+    lin_x = jx * W + ix
+    lin_y = yj * W + yi
+    sort_y = np.argsort(lin_y)
+    perm = sort_y[np.searchsorted(lin_y[sort_y], lin_x)]
+    for key in list(dy.keys()):
+        dy[key] = dy[key][perm]
+    sup_id = np.full((H, W), -1, np.int64)
+    if len(sc):
+        sup_id[sj[ok], si[ok]] = st[ok]
+    out = {"dx": dx, "dy": dy, "jx": jx, "ix": ix, "gsup": gsup[jx, ix], "i0": i0, "j0": j0, "H": H, "W": W,
+           "inside": inside, "support": support, "comps": {c: a[jx, ix] for c, a in comps.items()}, "virt": None,
+           "rast": {"t": t, "cos": cosb, "comps": comps, "sup_id": sup_id,
+                    "raw": {"self": field_(own[:, 0], False), "D": field_(rec[:, 0], False),
+                            "L": field_(own[:, 1] + rec[:, 1], False), "S": field_(own[:, 2] + rec[:, 2], False)}}}
+    # flat-slab panels: no support in the row nor the column. Crossing-beam estimate (ACI 435): the middle strip
+    # spans between the column lines (rows and columns of the raster that hold a support somewhere), and the
+    # column lines deflect between the supports on them.
+    bn = (dx["kind"] == 0) & (dy["kind"] == 0)
+    if bn.any() and support.any():
+        pos = np.full((H, W), -1, np.int64)
+        pos[jx, ix] = np.arange(len(jx))
+        vsx = support | (inside & support.any(axis=0)[None, :])
+        vsy = support | (inside & support.any(axis=1)[:, None])
+        dvx = _strips(inside, vsx, comps, t, cosb, M.step)
+        dvy = _strips(inside.T, vsy.T, {c: a.T for c, a in comps.items()}, t.T, cosb.T, M.step)
+        for key in list(dvy.keys()):
+            dvy[key] = dvy[key][perm]
+
+        def line(rows, cols):
+            ok = (cols >= 0) & (cols < W) & (rows >= 0) & (rows < H)
+            r = np.full(len(rows), -1, np.int64)
+            r[ok] = pos[rows[ok], cols[ok]]
+            return r
+
+        out["virt"] = {"bn": bn, "dvx": dvx, "dvy": dvy,
+                       "xl": line(jx, dvx["_lsup"]), "xr": line(jx, dvx["_rsup"]),
+                       "yl": line(dvy["_lsup"], ix), "yr": line(dvy["_rsup"], ix)}
+    return out
+
+
+def _combine(sp: dict, el: _El, cfg, case: str):
+    """Deflection (m) and governing limit length (m) per cell for one load case."""
+    dx, dy = sp["dx"], sp["dy"]
+    E_eff = _E_kPa(el.smat, cfg)
+    E_full = _E_kPa(el.smat, cfg, effective=False)
+    fac = float(cfg["deflection"].get("cantilever_span_factor", 2.0))
+
+    def unit(d):
+        I = np.maximum(d["t"] * d["cos"], 1e-3) ** 3 / 12.0
+        coef = np.where(d["kind"] == 2, 5.0 / 384.0, 1.0 / 8.0)
+        return coef * np.where(np.isfinite(d["L"]), d["L"], 0.0) ** 4 / I / np.maximum(d["cos"], 0.2) ** 2
+
+    def defl(d, comps, E):
+        w = sum(d["wd_" + c] for c in comps)
+        v = w * unit(d) / E
+        return np.where(d["kind"] == 1, 0.0, np.where((d["kind"] == 0) | ~np.isfinite(d["L"]), np.inf, v))
+
+    comps = {"total": ("self", "D", "L", "S"), "live": ("L",), "live_snow": ("L", "S"),
+             "incremental": ("self", "D", "L", "S")}[case]
+
+    def dcase(d):
+        v = defl(d, comps, E_eff)
+        if case == "incremental":
+            with np.errstate(invalid="ignore"):
+                v = np.where(np.isfinite(v), v - defl(d, ("self",), E_full), v)
+        return v
+
+    vx, vy = dcase(dx), dcase(dy)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inv = np.where(vx > 0, 1.0 / vx, np.where(vx == 0, np.inf, 0.0)) + \
+              np.where(vy > 0, 1.0 / vy, np.where(vy == 0, np.inf, 0.0))
+        delta = np.where(np.isinf(inv), 0.0, np.where(inv > 0, 1.0 / inv, np.inf))
+    both = (dx["kind"] == 2) & (dy["kind"] == 2)
+    with np.errstate(invalid="ignore"):
+        ratio = np.where(both, np.maximum(dx["L"], dy["L"]) / np.maximum(np.minimum(dx["L"], dy["L"]), 1e-9), 100.0)
+    kt = np.interp(np.where(both, ratio, 100.0), *_TWOWAY)
+    delta = delta * np.where(both, kt, 1.0)
+    # governing direction: the stiffer one under total load
+    ux, uy = defl(dx, ("self", "D", "L", "S"), E_eff), defl(dy, ("self", "D", "L", "S"), E_eff)
+    gx = ux <= uy
+    Lg = np.where(gx, dx["L"] * np.where(dx["kind"] == 3, fac, 1.0) / np.maximum(dx["cos"], 0.2),
+                  dy["L"] * np.where(dy["kind"] == 3, fac, 1.0) / np.maximum(dy["cos"], 0.2))
+    V = sp.get("virt")
+    if V is not None:
+        bn = V["bn"]
+        est, lims = [], []
+        for dv, other, il, ir in ((V["dvx"], vy, V["xl"], V["xr"]), (V["dvy"], vx, V["yl"], V["yr"])):
+            mid = dcase(dv)[bn]
+            a = np.where(il[bn] >= 0, other[np.maximum(il[bn], 0)], np.nan)
+            b = np.where(ir[bn] >= 0, other[np.maximum(ir[bn], 0)], np.nan)
+            n_ = np.isfinite(a).astype(float) + np.isfinite(b).astype(float)
+            cs = np.where(n_ > 0, (np.nan_to_num(a, posinf=0) * np.isfinite(a) + np.nan_to_num(b, posinf=0)
+                                   * np.isfinite(b)) / np.maximum(n_, 1), np.inf)
+            est.append(np.where(np.isfinite(mid), mid + cs, np.inf))
+            lims.append(np.where(np.isfinite(dv["L"][bn]), dv["L"][bn] * np.where(dv["kind"][bn] == 3, fac, 1.0)
+                                 / np.maximum(dv["cos"][bn], 0.2), 0.0))
+        e0, e1 = est
+        fin0, fin1 = np.isfinite(e0), np.isfinite(e1)
+        both_f = fin0 & fin1
+        dv_ = np.where(both_f, (np.where(fin0, e0, 0) + np.where(fin1, e1, 0)) / 2,
+                       np.where(fin0, e0, np.where(fin1, e1, np.inf)))
+        delta = delta.copy()
+        Lg = Lg.copy()
+        delta[bn] = dv_
+        Lg[bn] = np.where(np.isfinite(dv_), np.maximum(lims[0], lims[1]), np.inf)
+    return np.maximum(delta, 0.0), Lg, gx
+
+
+def _moment_util(sp: dict, el: _El, cfg):
+    dx, dy = sp["dx"], sp["dy"]
+    st = cfg["strength"]
+    E = _E_kPa(el.smat, cfg)
+
+    def M_dir(d):
+        w = sum(d["wm_" + c] for c in ("self", "D", "L", "S"))
+        L = np.where(np.isfinite(d["L"]), d["L"], 0.0)
+        return np.where(d["kind"] == 2, w * L * L / 8.0, np.where(d["kind"] == 3, w * L * L / 2.0, 0.0))
+
+    def stiff(d):
+        w = sum(d["wd_" + c] for c in ("self", "D", "L", "S"))
+        I = np.maximum(d["t"], 1e-3) ** 3 / 12.0
+        coef = np.where(d["kind"] == 2, 5.0 / 384.0, 1.0 / 8.0)
+        L = np.where(np.isfinite(d["L"]), d["L"], 0.0)
+        dd = coef * np.maximum(w, 1e-9) * L ** 4 / (E * I)
+        return np.where(d["kind"] == 1, np.inf, np.where(d["kind"] == 0, 0.0, 1.0 / np.maximum(dd, 1e-15)))
+
+    sx, sy = stiff(dx), stiff(dy)
+    tot = sx + sy
+    with np.errstate(invalid="ignore", divide="ignore"):
+        fx = np.where(np.isinf(sx), 1.0, np.where(tot > 0, sx / tot, 0.5))
+        fy = np.where(np.isinf(sy), 1.0, np.where(tot > 0, sy / tot, 0.5))
+    Mx, My = M_dir(dx) * fx, M_dir(dy) * fy
+    Mmax = np.maximum(Mx, My)
+    t = np.where(Mx >= My, dx["t"], dy["t"])
+    t = np.maximum(t, 1e-3)
+    mat = el.smat or "masonry"
+    if mat == "concrete":
+        d = np.maximum(0.8 * t, t - 0.04)
+        cap = float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * d * d
+        u = float(st["load_factor"]) * Mmax / cap
+    else:
+        f = float(st["allow_bending_MPa"].get(mat, 0.25)) * 1000.0
+        u = 6.0 * Mmax / (t * t) / f
+    none = (dx["kind"] == 0) & (dy["kind"] == 0)
+    V = sp.get("virt")
+    if V is not None:  # flat-slab panels: the full panel moment on the governing virtual strip
+        bn = V["bn"]
+        Mv = np.maximum(M_dir(V["dvx"]), M_dir(V["dvy"]))[bn]
+        tv = np.maximum(np.where(M_dir(V["dvx"]) >= M_dir(V["dvy"]), V["dvx"]["t"], V["dvy"]["t"])[bn], 1e-3)
+        if mat == "concrete":
+            dv = np.maximum(0.8 * tv, tv - 0.04)
+            uv = float(st["load_factor"]) * Mv / (float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * dv * dv)
+        else:
+            uv = 6.0 * Mv / (tv * tv) / (float(st["allow_bending_MPa"].get(mat, 0.25)) * 1000.0)
+        fin = (V["dvx"]["kind"][bn] >= 2) | (V["dvy"]["kind"][bn] >= 2)
+        u = u.copy()
+        u[bn] = np.where(fin, uv, np.inf)
+        none = none & ~V["bn"]
+    return np.where(none, np.inf, u)
+
+
+def _combos(cfg) -> list:
+    """Ultimate load combinations: factors on G (self weight and dead), Q (imposed), S (snow)."""
+    st = cfg["strength"]
+    cs = st.get("combinations")
+    if cs:
+        return [{"G": float(c.get("G", 0.0)), "Q": float(c.get("Q", 0.0)), "S": float(c.get("S", 0.0))} for c in cs]
+    lf = float(st.get("load_factor", 1.4))
+    return [{"G": lf, "Q": lf, "S": lf}]
+
+
+
+def _util_text(u):
+    """Utilisation for review text; an unsupported element has no finite value."""
+    return f"{u:.2f}" if math.isfinite(u) else "unbounded (an element has no support under it)"
+
+def _combo_text(cfg) -> str:
+    return " / ".join(f"{c['G']:g}G+{c['Q']:g}Q+{c['S']:g}S" for c in _combos(cfg))
+
+
+def _eff_depth(t):
+    return np.maximum(0.8 * t, t - 0.04)
+
+
+def _vrdc_MPa(t, cfg):
+    """Concrete shear resistance without shear reinforcement (EN 1992-1-1 6.2.2 (1), C_Rd,c = 0.18 / 1.5)."""
+    st = cfg["strength"]
+    fck = float(st["concrete_fck_MPa"])
+    d = _eff_depth(t)
+    k = np.minimum(2.0, 1.0 + np.sqrt(200.0 / np.maximum(d * 1000.0, 1.0)))
+    rho = float(st.get("rho_l", 0.005))
+    return np.maximum(0.12 * k * (100.0 * rho * fck) ** (1.0 / 3.0), 0.035 * k ** 1.5 * fck ** 0.5)
+
+
+def _plate_groups(td: Takedown, cfg) -> list:
+    """Slabs and roofs that touch side by side at the same level are one plate (cast together, continuous):
+    groups of element indices, by contact in the load path and overlapping z ranges."""
+    M, S = td.model, td.supports
+    plates = [k for k in range(M.n) if M.els[k].type in PLATE_TYPES and len(M.cells[k])]
+    pset = set(plates)
+    parent = {k: k for k in plates}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    zr = {k: (float(np.median(M.cz0[k])), float(np.median(M.cz1[k]))) for k in plates}
+    for k in plates:
+        for t in np.unique(S.target[k]):
+            t = int(t)
+            if t in pset and t != k:
+                (a0, a1), (b0, b1) = zr[k], zr[t]
+                if min(a1, b1) - max(a0, b0) > 0.02:          # side by side, not one on top of the other
+                    parent[find(k)] = find(t)
+    groups: dict = {}
+    for k in plates:
+        groups.setdefault(find(k), []).append(k)
+    return list(groups.values())
+
+
+def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> dict:
+    """Plate finite elements (plate.py) for one group of slabs and roofs. Returns, per member element, arrays over
+    its cells (M.cells order): deflection utilisation per limit, bending and shear utilisation, and the group's
+    punching results (on the first member)."""
+    from scipy import ndimage
+    from . import plate as P
+
+    M, S = td.model, td.supports
+    st = cfg["strength"]
+    pc = cfg.get("plate", {}) or {}
+    mem = set(members)
+    # raster over the group and its supports
+    allc = [M.cells[k] for k in members]
+    supc, supt = [], []
+    for k in members:
+        keep = ~np.isin(S.target[k], list(mem))
+        supc.append(S.cell[k][keep])
+        supt.append(S.target[k][keep])
+    supc = np.concatenate(supc) if supc else np.zeros(0, np.int64)
+    supt = np.concatenate(supt) if supt else np.zeros(0, np.int64)
+    every = np.concatenate(allc + [supc])
+    i0, j0, H, W, _, _ = M.local(every, 1)
+    inside = np.zeros((H, W), bool)
+    t_r = np.zeros((H, W))
+    cos_r = np.ones((H, W))
+    E_r = np.zeros((H, W))
+    Ef_r = np.zeros((H, W))
+    comps = ("self", "D", "L", "S")
+    ld = {c: np.zeros((H, W)) for c in comps}
+    pos = {}
+    for k in members:
+        el = M.els[k]
+        c_ = M.cells[k]
+        lj, li = c_ // M.nx - j0, c_ % M.nx - i0
+        pos[k] = (lj, li)
+        inside[lj, li] = True
+        t_r[lj, li] = np.maximum(t_r[lj, li], M.ct[k] * el.struct_frac)
+        cos_r[lj, li] = np.clip(M.cnb[k], 0.2, 1.0)
+        E_r[lj, li] = _E_kPa(el.smat, cfg)
+        Ef_r[lj, li] = _E_kPa(el.smat, cfg, effective=False)
+        own = td.applied[k]
+        rec = td.received[k].copy()
+        for src, arr in (getattr(td, "_recv_pp", None) or [{}] * M.n)[k].items():
+            if src in mem:
+                rec -= arr
+        rec = np.maximum(rec, 0.0)
+        np.add.at(ld["self"], (lj, li), own[:, 0])
+        np.add.at(ld["D"], (lj, li), rec[:, 0])
+        np.add.at(ld["L"], (lj, li), own[:, 1] + rec[:, 1])
+        np.add.at(ld["S"], (lj, li), own[:, 2] + rec[:, 2])
+    sup_id = np.full((H, W), -1, np.int64)
+    if len(supc):
+        sup_id[supc // M.nx - j0, supc % M.nx - i0] = supt
+    on_sup = sup_id != -1
+    loads = {c: np.where(on_sup, 0.0, ld[c]) for c in comps}
+    a_v = ndimage.distance_transform_edt(~on_sup) * M.step
+    beta = np.clip(a_v / (2.0 * _eff_depth(np.maximum(t_r, 0.05))), 0.25, 1.0)
+    loads.update({"v" + c: loads[c] * beta for c in comps})
+    E_ref = float(np.median(E_r[inside])) if inside.any() else 3e7
+    res = P.solve(inside, on_sup, t_r * cos_r * np.cbrt(np.where(inside, E_r, E_ref) / E_ref), E_ref, loads, M.step,
+                  float(pc.get("fe_m", 0.2)), support_id=sup_id)
+    if res is None:
+        return {}
+    m = len(res.elems)
+    elem_of = -np.ones((H, W), np.int64)
+    cj, ci = np.nonzero(inside)
+    elem_of[cj, ci] = res.cell_elem
+    cnt = np.maximum(np.bincount(res.cell_elem, minlength=m), 1)
+    cos_e = np.bincount(res.cell_elem, weights=cos_r[cj, ci], minlength=m) / cnt
+    dist = res.support_distance()
+    Leff = 2.0 * dist / np.maximum(cos_e, 0.2)
+    unsupported = len(res.restrained) == 0
+    wc = {c: res.w_centre(c) for c in comps}
+    # design actions: ultimate combinations (concrete) and service loads (allowable stress), smoothed over ~1 m
+    fac = lambda c: {"self": c["G"], "D": c["G"], "L": c["Q"], "S": c["S"]}
+
+    def actions(combos):
+        Md, Vd, Rr = np.zeros(m), np.zeros(m), []
+        for c in combos:
+            f = fac(c)
+            Mc = sum(f[x] * res.M[x] for x in comps)
+            Qc = sum(f[x] * res.Q["v" + x] for x in comps)
+            Md = np.maximum(Md, np.maximum(np.abs(Mc[:, 0]), np.abs(Mc[:, 1])) + np.abs(Mc[:, 2]))
+            Vd = np.maximum(Vd, np.hypot(Qc[:, 0], Qc[:, 1]))
+            Rr.append(-sum(f[x] * res.R[x] for x in comps))
+        return Md, Vd, Rr
+    t_e = np.bincount(res.cell_elem, weights=t_r[cj, ci], minlength=m) / cnt
+    en = res.elems
+    crit = ~(res.free_edge_node[en].any(1) & np.isin(en, res.restrained).any(1)) & (dist >= _eff_depth(t_e))
+    ej, ei = res.elem_ij[:, 0], res.elem_ij[:, 1]
+    Hc, Wc = int(ej.max()) + 1, int(ei.max()) + 1
+    n_ = max(1, int(round(float(pc.get("avg_m", 1.0)) / res.fe_m)))
+
+    def smooth(v, w=None):
+        if n_ <= 1:
+            return v
+        w = np.ones(m) if w is None else w.astype(float)
+        a_ = np.zeros((Hc, Wc))
+        b_ = np.zeros((Hc, Wc))
+        a_[ej, ei] = v * w
+        b_[ej, ei] = w
+        num = ndimage.uniform_filter(a_, n_, mode="constant")
+        den = ndimage.uniform_filter(b_, n_, mode="constant")
+        return np.where(w > 0, num[ej, ei] / np.maximum(den[ej, ei], 1e-12), 0.0)
+    acts = {}
+    for key, combos in (("u", _combos(cfg)), ("s", [{"G": 1.0, "Q": 1.0, "S": 1.0}])):
+        Md, Vd, Rr = actions(combos)
+        acts[key] = (smooth(Md), smooth(Vd, crit), Rr)
+    # punching at column heads (concrete members)
+    punch = []
+    conc = any((M.els[k].smat or "") == "concrete" for k in members)
+    cen = (res.elem_ij[:, ::-1] + 0.5) * res.fe_m
+    no_v = ~crit
+    if conc and len(res.restrained):
+        rid = res.restrained_id
+        for col in [int(c) for c in np.unique(rid) if c >= 0 and M.els[int(c)].type == "column"]:
+            sel = rid == col
+            V = max(float(r[sel].sum()) for r in acts["u"][2])
+            pj, pi = np.nonzero(sup_id == col)
+            if len(pj) == 0 or V <= 0:
+                continue
+            a_ = (pi.max() - pi.min() + 1) * M.step
+            b_ = (pj.max() - pj.min() + 1) * M.step
+            cx, cy = (pi.mean() + 0.5) * M.step, (pj.mean() + 0.5) * M.step
+            near = np.hypot(cen[:, 0] - cx, cen[:, 1] - cy) < max(a_, b_) / 2 + 0.6
+            tt = float(np.median(t_e[near])) if near.any() else float(np.median(t_e))
+            dd = float(_eff_depth(np.array(tt)))
+            u1 = 2 * (a_ + b_) + 4 * math.pi * dd
+            r_eq = u1 / (2 * math.pi)
+            ang = np.linspace(0, 2 * math.pi, 72, endpoint=False)
+            px = np.floor((cx + r_eq * np.cos(ang)) / M.step).astype(int)
+            py = np.floor((cy + r_eq * np.sin(ang)) / M.step).astype(int)
+            okp = (px >= 0) & (px < W) & (py >= 0) & (py < H)
+            frac = float(np.mean(okp & inside[np.clip(py, 0, H - 1), np.clip(px, 0, W - 1)]))
+            frac = max(frac, 0.25)
+            beta_p = 1.15 if frac > 0.9 else (1.4 if frac > 0.6 else 1.5)
+            v_ed = beta_p * V / (frac * u1 * dd) / 1000.0
+            v_rd = float(_vrdc_MPa(np.array(tt), cfg))
+            punch.append((v_ed / v_rd, M.els[col].id, V, v_ed, v_rd))
+            no_v |= np.hypot(cen[:, 0] - cx, cen[:, 1] - cy) < max(a_, b_) / 2 + 2 * dd
+    out = {}
+    first = True
+    for k in members:
+        el = M.els[k]
+        lj, li = pos[k]
+        e = elem_of[lj, li]
+        mat = el.smat or "masonry"
+        Ee = float(_E_kPa(el.smat, cfg))
+        Ef = float(_E_kPa(el.smat, cfg, effective=False))
+        util = {}
+        for lim in limits:
+            ap = lim.get("applies", ["floor", "roof"])
+            ap = [ap] if isinstance(ap, str) else ap
+            if roles[k] not in ap:
+                continue
+            case = lim.get("load", "total")
+            if case == "live":
+                v = wc["L"]
+            elif case == "live_snow":
+                v = wc["L"] + wc["S"]
+            else:
+                v = wc["self"] + wc["D"] + wc["L"] + wc["S"]
+                if case == "incremental":
+                    v = v - wc["self"] * Ee / Ef
+            ue = np.maximum(v, 0.0) * float(lim["ratio"]) / np.maximum(Leff, 1e-6)
+            util[f"{case} L/{lim['ratio']}"] = np.full(len(e), np.inf) if unsupported else ue[e]
+        tk = np.maximum(M.ct[k] * el.struct_frac, 1e-3)
+        if mat == "concrete":
+            Md, Vd, _ = acts["u"]
+            d = _eff_depth(tk)
+            mcap = float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * d * d
+            vcap = _vrdc_MPa(tk, cfg) * 1000.0 * d
+        else:
+            Md, Vd, _ = acts["s"]
+            f_b = float(st["allow_bending_MPa"].get(mat, 0.25)) * 1000.0
+            f_v = float((st.get("allow_shear_MPa") or {}).get(
+                mat, {"timber": 1.0, "steel": 90.0, "masonry": 0.1, "stone": 0.3}.get(mat, 0.1))) * 1000.0
+            mcap = f_b * tk * tk / 6.0
+            vcap = f_v * tk / 1.5
+        mu = Md[e] / np.maximum(mcap, 1e-9)
+        vu = np.where(no_v[e], 0.0, Vd[e] / np.maximum(vcap, 1e-9))
+        if unsupported:
+            mu = np.full(len(e), np.inf)
+            vu = np.full(len(e), np.inf)
+        fin = Leff[np.isfinite(Leff)]
+        out[k] = {"util": util, "mutil": mu, "vutil": vu, "punch": punch if first else [],
+                  "span_m": float(fin.max()) if len(fin) else float("inf"),
+                  "wmax_mm": float(np.max((wc["self"] + wc["D"] + wc["L"] + wc["S"])[np.unique(e)]) * 1000.0),
+                  "group": [M.els[x].id for x in members]}
+        first = False
+    return out
+
+
+def _floor_carriers(td: Takedown) -> set:
+    """Elements that carry a floor (slab, stair, ramp) directly."""
+    M = td.model
+    out = set()
+    for j in range(M.n):
+        if M.els[j].type in ("slab", "stair", "ramp"):
+            out.update(int(t) for t in np.unique(td.supports.target[j]) if t >= 0)
+    return out
+
+
+def _span_analysis(td: Takedown, cfg):
+    if getattr(td, "_spans", None) is not None:
+        return td._spans
+    M = td.model
+    limits = cfg["deflection"]["limits"]
+    rows = []
+    carriers = _floor_carriers(td)
+    plate_res = {}
+    if (cfg.get("plate", {}) or {}).get("enabled", True):
+        for g in _plate_groups(td, cfg):
+            roles = {k: ("roof" if M.els[k].type == "roof" else "floor") for k in g}
+            plate_res.update(_plate_group_rows(td, cfg, g, roles, limits))
+    for k in range(M.n):
+        el = M.els[k]
+        if el.type not in SPAN_TYPES or len(M.cells[k]) == 0:
+            continue
+        sp = _element_spans(td, k, cfg)
+        role = "roof" if el.type == "roof" else ("floor" if el.type != "beam" or k in carriers else "roof")
+        susp = ~(sp["dx"]["kind"] == 1) & ~(sp["dy"]["kind"] == 1)
+        if k in plate_res:
+            pr = plate_res[k]
+            if not np.all(np.diff(M.cells[k]) > 0):
+                raise ValueError("element cells are not sorted")
+            util = {key: u[susp] for key, u in pr["util"].items()}
+            okc = np.ones(int(susp.sum()), bool)
+            for u in util.values():
+                okc &= u <= 1.0
+            rows.append({"k": k, "role": role, "ok": okc, "util": util, "mutil": pr["mutil"][susp],
+                         "vutil": pr["vutil"][susp], "punch": pr["punch"], "sp": sp, "susp": susp,
+                         "wtot": sum(sp["comps"][c] for c in ("self", "D", "L", "S"))[susp], "method": "plate",
+                         "span_m": pr["span_m"], "wmax_mm": pr["wmax_mm"], "group": pr["group"]})
+            continue
+        if not susp.any():
+            rows.append({"k": k, "role": role, "area": np.zeros(0), "ok": np.zeros(0, bool), "util": {},
+                         "mutil": np.zeros(0), "sp": sp, "susp": susp, "wtot": np.zeros(0)})
+            continue
+        util = {}
+        okc = np.ones(int(susp.sum()), bool)
+        for lim in limits:
+            ap = lim.get("applies", ["floor", "roof"])
+            ap = [ap] if isinstance(ap, str) else ap
+            if role not in ap:
+                continue
+            delta, Lg, _ = _combine(sp, el, cfg, lim.get("load", "total"))
+            with np.errstate(invalid="ignore"):
+                u = delta[susp] * float(lim["ratio"]) / np.maximum(Lg[susp], 1e-6)
+            u = np.where(np.isfinite(Lg[susp]) & np.isfinite(delta[susp]), u, np.inf)
+            util[f"{lim.get('load', 'total')} L/{lim['ratio']}"] = u
+            okc &= u <= 1.0
+        mu = _moment_util(sp, el, cfg)[susp]
+        wtot = sum(sp["comps"][c] for c in ("self", "D", "L", "S"))[susp]
+        rows.append({"k": k, "role": role, "ok": okc, "util": util, "mutil": mu, "sp": sp, "susp": susp,
+                     "wtot": wtot})
+    # weights: plan area for slabs, roofs, stairs; carried load / mean floor load for beams
+    plate = [r for r in rows if M.els[r["k"]].type != "beam" and len(r["wtot"])]
+    wref = (np.sum([r["wtot"].sum() for r in plate]) / max(1, sum(len(r["wtot"]) for r in plate))) if plate else 5.0
+    for r in rows:
+        if M.els[r["k"]].type == "beam":
+            r["area"] = M.cell_area * r["wtot"] / max(wref, 1e-6)
+        else:
+            r["area"] = np.full(len(r["wtot"]), M.cell_area)
+    td._spans = rows
+    return rows
+
+
+def _check_spans(td: Takedown, sub, site, cfg) -> list:
+    """Deflection, bending and shear of everything that spans. The worst point governs `passed` (as an engineer
+    checks the worst member); the score is the share of the spanning area that meets the limit."""
+    M = td.model
+    rows = _span_analysis(td, cfg)
+    src = cfg["deflection"].get("source", "regulations A")
+    tol = 1.0 + float(cfg.get("util_tolerance", 0.02))
+    tot = sum(float(r["area"].sum()) for r in rows)
+    out = []
+    method = ("plate finite elements (MITC4, 0.2 m) for slabs and roofs, beam strips for beams and stairs"
+              if any(r.get("method") == "plate" for r in rows) else "beam strips")
+    names = ("Deflection of floors and roofs", "Bending strength of floors and roofs",
+             "Shear and punching of floors and roofs")
+    if tot <= 0:
+        for nm, w in zip(names, (2.0, 1.0, 1.0)):
+            out.append(Check(nm, GROUP, 1.0, "no floor or roof spans: every part bears directly on something", w,
+                             source=src, passed=True))
+        out.append(_check_backspan(td, rows, cfg))
+        return out
+    okA = sum(float(r["area"][r["ok"]].sum()) for r in rows)
+    worst = []
+    for r in rows:
+        if not r["util"]:
+            continue
+        umax = max(float(np.max(u)) if len(u) else 0.0 for u in r["util"].values())
+        if r.get("method") == "plate":
+            L = r["span_m"]
+            extra = f", max deflection {r['wmax_mm']:.0f} mm"
+        else:
+            sp = r["sp"]
+            span = np.concatenate([sp["dx"]["L"][r["susp"]], sp["dy"]["L"][r["susp"]]])
+            span = span[np.isfinite(span)]
+            L = float(span.max()) if len(span) else float("inf")
+            extra = ""
+        worst.append((umax, M.els[r["k"]].id, L, float(r["area"][~r["ok"]].sum()), extra))
+    worst.sort(reverse=True)
+    umax_all = worst[0][0] if worst else 0.0
+    parts = [f"{i}: utilisation {u:.2f}, span {L:.1f} m{x}, failing {a:.1f} m2" if math.isfinite(u)
+             else f"{i}: unsupported (no support under it)" for u, i, L, a, x in worst[:5]]
+    lims = "; ".join(f"{li.get('applies')} {li.get('load')} L/{li['ratio']}" for li in cfg["deflection"]["limits"])
+    d = (f"{method}. Worst utilisation {_util_text(umax_all)} (pass at 1.0). {okA / tot:.1%} of {tot:.0f} m2 of spanning "
+         f"floor and roof within the limits ({lims}; cantilever span = "
+         f"{cfg['deflection'].get('cantilever_span_factor', 2)} x length). Worst: " + "; ".join(parts))
+    out.append(Check(names[0], GROUP, okA / tot, d, 2.0, value=umax_all, source=src, passed=umax_all <= tol,
+                     severity="code"))
+    okM = sum(float(r["area"][r["mutil"] <= 1.0].sum()) for r in rows)
+    wm = sorted(((float(np.max(r["mutil"])) if len(r["mutil"]) else 0.0, M.els[r["k"]].id, M.els[r["k"]].smat)
+                 for r in rows), reverse=True)[:4]
+    mmax = wm[0][0] if wm else 0.0
+    d = (f"{method}. Worst utilisation {_util_text(mmax)}. Concrete: design moment (Wood-Armer) under {_combo_text(cfg)} "
+         f"against 0.15 fck b d2, fck {cfg['strength']['concrete_fck_MPa']} MPa; other materials against allowable "
+         f"stress under service loads. {okM / tot:.1%} of the spanning area within capacity. Worst: "
+         + "; ".join(f"{i} ({m or '?'}) {u:.2f}" if math.isfinite(u) else f"{i} unsupported" for u, i, m in wm))
+    out.append(Check(names[1], GROUP, okM / tot, d, 1.0, value=mmax, source="regulations A", passed=mmax <= tol,
+                     severity="life-safety"))
+    prow = [r for r in rows if "vutil" in r]
+    if prow:
+        pa = sum(float(r["area"].sum()) for r in prow)
+        okV = sum(float(r["area"][r["vutil"] <= 1.0].sum()) for r in prow)
+        punch = sorted((p for r in prow for p in r["punch"]), reverse=True)
+        npass = sum(p[0] <= 1.0 for p in punch)
+        wv = sorted(((float(np.max(r["vutil"])) if len(r["vutil"]) else 0.0, M.els[r["k"]].id) for r in prow),
+                    reverse=True)[:3]
+        vmax = max([wv[0][0] if wv else 0.0] + [p[0] for p in punch])
+        score = (okV / pa) * ((npass + 1) / (len(punch) + 1)) if pa > 0 else 1.0
+        d = (f"One-way shear of slabs without shear reinforcement (EN 1992-1-1 6.2.2, rho 0.5%) under "
+             f"{_combo_text(cfg)}: {okV / max(pa, 1e-9):.1%} of the plate area within capacity, worst "
+             + ", ".join(f"{i} {u:.2f}" for u, i in wv)
+             + (f". Punching at {len(punch)} column heads (EN 1992-1-1 6.4, control perimeter at 2d): "
+                f"{npass} pass; worst " + "; ".join(f"{c}: V {V:.0f} kN, v {v:.2f} MPa vs {vr:.2f}" for _, c, V, v, vr
+                                                     in punch[:3]) if punch else ". No column heads under slabs."))
+        # punching beyond what shear reinforcement can reach (k_max 1.5, EN 1992-1-1 6.4.5 (3) NA) or one-way
+        # shear failure needs a thicker slab, a drop panel or a beam: life safety. Punching between 1 and k_max needs
+        # shear reinforcement that the drawings must show: a code condition.
+        kmax = float(cfg["strength"].get("punching_kmax", 1.5))
+        oneway = max([wv[0][0] if wv else 0.0])
+        pmax = max([p[0] for p in punch] or [0.0])
+        sev = "life-safety" if (oneway > tol or pmax > kmax) else "code"
+        d += f". Punching up to {kmax:g} x v_Rd,c can be met with shear reinforcement (a condition); beyond it fails."
+        out.append(Check(names[2], GROUP, score, d, 1.0, value=vmax, source="regulations A", passed=vmax <= tol,
+                         severity=sev))
+    out.append(_check_backspan(td, rows, cfg))
+    return out
+
+
+def _check_backspan(td: Takedown, rows, cfg) -> Check:
+    need = cfg.get("cantilever_backspan")
+    name = "Cantilevers backed by the floor behind them"
+    if not need:
+        return _na(name, "no backspan rule in this task's regulations", "regulations B")
+    need = float(need)
+    M = td.model
+    area, good, worst = 0.0, 0.0, []
+    for r in rows:
+        el = M.els[r["k"]]
+        if el.type not in ("slab", "roof"):
+            continue
+        sp = r["sp"]
+        dx, dy = sp["dx"], sp["dy"]
+        cant = ((dx["kind"] == 3) | (dy["kind"] == 3)) & (dx["kind"] != 2) & (dy["kind"] != 2) & \
+               (dx["kind"] != 1) & (dy["kind"] != 1)
+        if not cant.any():
+            continue
+        usex = (dx["kind"] == 3) & ((dy["kind"] != 3) | (dx["L"] <= dy["L"]))
+        c = np.where(usex, dx["L"], dy["L"])[cant]
+        b = np.where(usex, dx["back"], dy["back"])[cant]
+        b = _extend_backspan(td, r, usex, cant, b, c, need)
+        s = np.clip((b / np.maximum(c, 1e-6) - need / 2) / (need / 2), 0.0, 1.0)
+        area += len(c) * M.cell_area
+        good += float(s.sum()) * M.cell_area
+        i = int(np.argmax(c))
+        worst.append((float(b[i] / max(c[i], 1e-6)), el.id, float(c[i]), float(b[i])))
+    if area <= 0:
+        return Check(name, GROUP, 1.0, "no cantilevers", 1.0, source="regulations B")
+    worst.sort()
+    d = (f"{good / area:.1%} of {area:.1f} m2 of cantilevered floor is backed by at least {need:g} x its length "
+         f"of the same floor. Lowest: " + "; ".join(f"{i}: {c:.2f} m out, {b:.2f} m back" for _, i, c, b in worst[:4]))
+    return Check(name, GROUP, good / area, d, 1.0, value=good / area, source="regulations B")
+
+
+def _extend_backspan(td: Takedown, r, usex, cant, b, c, need):
+    """Where the element itself is too short behind the support, count adjoining floor at the same level."""
+    short = b < need * c
+    if not short.any():
+        return b
+    M = td.model
+    sp = r["sp"]
+    k = r["k"]
+    ztop = float(np.median(M.cz1[k]))
+    margin = int(min(12.0, need * float(np.max(c[short])) + 1.0) / M.step) + 2
+    i0, j0, H, W = sp["i0"] - margin, sp["j0"] - margin, sp["H"] + 2 * margin, sp["W"] + 2 * margin
+    I, J = np.meshgrid(np.arange(max(i0, 0), min(i0 + W, M.nx)), np.arange(max(j0, 0), min(j0 + H, M.ny)))
+    cells = (J * M.nx + I).ravel().astype(np.int64)
+    q, kk = M.pairs(cells)
+    ok = np.isin(M.types[M.IE[kk]], ["slab", "roof"]) & (np.abs(M.Z1[kk] - ztop) <= 0.15)
+    plate = np.zeros((H, W), bool)
+    cc = cells[q[ok]]
+    plate[cc // M.nx - j0, cc % M.nx - i0] = True
+    plate[sp["j0"] - j0 + np.nonzero(sp["inside"] | sp["support"])[0],
+          sp["i0"] - i0 + np.nonzero(sp["inside"] | sp["support"])[1]] = True
+    jx, ix = sp["jx"][cant], sp["ix"][cant]
+    out = b.copy()
+    for d, use in ((sp["dx"], usex[cant]), (sp["dy"], ~usex[cant])):
+        sel = short & use
+        if not sel.any():
+            continue
+        Ls, Rs = d["_lsup"][cant][sel], d["_rsup"][cant][sel]
+        hasL = Ls >= 0
+        if d is sp["dx"]:
+            row = jx[sel] + sp["j0"] - j0
+            pos = np.where(hasL, Ls, Rs) + sp["i0"] - i0
+            line = plate[row]
+        else:
+            row = ix[sel] + sp["i0"] - i0
+            pos = np.where(hasL, Ls, Rs) + sp["j0"] - j0
+            line = plate.T[row]
+        res = np.zeros(len(row))
+        for n_ in range(len(row)):
+            ln = line[n_]
+            p = int(np.clip(pos[n_], 0, len(ln) - 1))
+            if hasL[n_]:
+                seg = ln[:p + 1][::-1]
+            else:
+                seg = ln[p:]
+            stop = np.argmin(seg) if not seg.all() else len(seg)
+            res[n_] = (stop - 0.5) * M.step
+        out[np.nonzero(sel)[0]] = np.maximum(out[np.nonzero(sel)[0]], res)
+    return out
+
+
+# ---------------------------------------------------------------- 3b compression
+def _check_compression(td: Takedown, sub, site, cfg) -> Check:
+    from scipy import ndimage
+
+    M = td.model
+    cc = cfg["compression"]
+    tot, good, worst = 0.0, 0.0, []
+    storey = float(cc.get("storey_height_m", 3.5))
+    ftf = [_num(lv.get("floor_to_floor"), 0.0) for lv in sub.levels.values()]
+    if any(v > 0 for v in ftf):
+        storey = max(v for v in ftf if v > 0)
+    for k in range(M.n):
+        el = M.els[k]
+        if el.type not in ("column", "wall") or el.smat is None:
+            continue
+        N = float(td.elements[el.id]["carried_kN"])
+        if N <= 0:
+            continue
+        iv = M.ivals(k)
+        z0e, z1e, ce = M.Z0[iv], M.Z1[iv], M.IC[iv]
+        lo, hi = float(z0e.min()), float(z1e.max())
+        h = hi - lo
+        if h <= 0.05:
+            continue
+        zs = np.linspace(lo + 0.1 * h, hi - 0.1 * h, 7)
+        areas = [float(np.count_nonzero((z0e <= z) & (z1e >= z))) * M.cell_area for z in zs]
+        A = min(a for a in areas if a > 0) if any(a > 0 for a in areas) else 0.0
+        if A <= 0:
+            continue
+        sigma = N / A / 1000.0  # MPa
+        u = sigma / float(cc["allow_MPa"].get(el.smat, 1.5))
+        u_sl = 0.0
+        zm = (lo + hi) / 2
+        cm = ce[(z0e <= zm) & (z1e >= zm)]
+        if len(cm) >= 1:
+            x, y = M.xy(cm)
+            if el.type == "column":
+                pts = np.column_stack([x, y])
+                cov = np.cov(pts.T) if len(pts) > 2 else np.eye(2) * M.step ** 2 / 12
+                lam = float(np.linalg.eigvalsh(cov).min()) + M.step ** 2 / 12.0
+                I = lam * len(cm) * M.cell_area
+                Ncr = math.pi ** 2 * _E_kPa(el.smat, cfg) * I / max(min(h, 2 * storey), 0.1) ** 2
+                u = max(u, float(cc["buckling_fs"]) * N / Ncr)
+            else:
+                i0, j0, H, W, jj, ii = M.local(np.unique(cm), 1)
+                mk = np.zeros((H, W), bool)
+                mk[jj, ii] = True
+                per = (np.count_nonzero(mk[:, 1:] != mk[:, :-1]) + np.count_nonzero(mk[1:, :] != mk[:-1, :])) * M.step
+                t = max(2.0 * len(cm) * M.cell_area / max(per, 1e-9), M.step)     # 2 A / perimeter
+                u_sl = (min(h, storey) / t) / float(cc["wall_slenderness_max"])
+        s = ramp_score(max(u, u_sl), 1.0, 2.0)
+        tot += N
+        good += s * N
+        worst.append((max(u, u_sl), el.id, sigma, u, u_sl))
+    if tot <= 0:
+        return Check("Columns and walls in compression", GROUP, 1.0, "no loaded columns or walls", 1.0,
+                     source="regulations A")
+    worst.sort(reverse=True)
+    tol = 1.0 + float(cfg.get("util_tolerance", 0.02))
+    u_str = max(w[3] for w in worst)
+    u_sl = max(w[4] for w in worst)
+    d = (f"Worst: strength {u_str:.2f}, wall slenderness {u_sl:.2f} (pass at 1.0). {good / tot:.1%} of the load in "
+         f"columns and walls is within crushing, buckling (Euler, FS {cc['buckling_fs']:g}) and wall slenderness "
+         f"(storey height / thickness <= {cc['wall_slenderness_max']:g}) limits. Highest: "
+         + "; ".join(f"{i} {s:.2f} MPa, utilisation {u:.2f}" + (" (slenderness)" if b > a else "")
+                     for u, i, s, a, b in worst[:4]))
+    sev = "life-safety" if u_str > tol else "code"
+    return Check("Columns and walls in compression", GROUP, good / tot, d, 1.0, value=max(u_str, u_sl),
+                 source="regulations A", passed=max(u_str, u_sl) <= tol, severity=sev)
+
+
+# ---------------------------------------------------------------- 4 foundations
+def _check_bearing(td: Takedown, sub, site, cfg) -> Check:
+    F = td.foundations
+    scored = {i: f for i, f in F.items() if _bearing_scored(f)}
+    skipped = [i for i in F if i not in scored]
+    if not scored:
+        d = "nothing bears on the ground" if not F else "only floors on grade bear on the ground: " + _fmt_ids(skipped)
+        return Check("Bearing pressure on the ground", GROUP, 0.0 if not F else 1.0, d, 2.0, source="site")
+    tot = sum(f["load_kN"] for f in scored.values())
+    sc = sum(f["bearing_score"] * f["load_kN"] for f in scored.values()) / max(tot, 1e-9)
+    rows = sorted(scored.items(), key=lambda kv: kv[1]["bearing_score"])
+    parts = []
+    for i, f in rows[:5]:
+        a = f["allowable_kPa"]
+        parts.append(f"{i}: {f['mean_kPa']:.0f} kPa mean / {f['peak_kPa']:.0f} peak on {f['layer']} "
+                     f"(allowable {('none' if a is None else f'{a:.0f}')})")
+    d = (f"load-weighted {sc:.1%} of {tot:.0f} kN on the ground within the allowable pressure "
+         f"(linear to 0 at {cfg['foundations']['overload_zero_at']:g}x; no allowable = 0). " + "; ".join(parts))
+    if skipped:
+        d += f". Floors and paving on grade carrying only themselves not scored: {_fmt_ids(skipped, 4)}"
+    return Check("Bearing pressure on the ground", GROUP, sc, d, 2.0, value=sc, source="site")
+
+
+def _check_depth(td: Takedown, sub, site, cfg) -> Check:
+    F = {i: f for i, f in td.foundations.items() if _bearing_scored(f)}
+    if not F:
+        return Check("Footing depth", GROUP, 0.0 if not td.foundations else 1.0,
+                     "no footings bear on the ground", 1.0, source="regulations A")
+    checked = {i: f for i, f in F.items() if f["depth_checked"]}
+    if not checked:
+        return Check("Footing depth", GROUP, 1.0, "every footing bears on rock: no minimum depth", 1.0,
+                     source="regulations A")
+    tot = sum(f["load_kN"] for f in checked.values())
+    sc = sum(f["depth_score"] * f["load_kN"] for f in checked.values()) / max(tot, 1e-9)
+    rows = sorted(checked.items(), key=lambda kv: kv[1]["depth_score"])
+    d = (f"load-weighted {sc:.1%} of footings reach the minimum depth below the ground (0 at "
+         f"{cfg['foundations']['depth_zero_at_fraction']:g} of it; rock exempt where the site says so). "
+         + "; ".join(f"{i}: {f['depth_m']:.2f} m deep, needs {f['min_depth_m']}" for i, f in rows[:5]))
+    return Check("Footing depth", GROUP, sc, d, 1.0, value=sc, source="regulations A")
+
+
+def _check_differential(td: Takedown, sub, site, cfg) -> Check:
+    fc = cfg["foundations"]
+    name = "Differential settlement"
+    F = {i: f for i, f in td.foundations.items() if _bearing_scored(f)}
+    groups: dict = {}
+    for f in F.values():
+        for lay, ld in f["layers"].items():
+            key = (lay, "pile" if f["pile"] else "shallow")
+            groups[key] = groups.get(key, 0.0) + ld
+    tot = sum(groups.values())
+    if tot <= 0:
+        return Check(name, GROUP, 1.0, "nothing bears on the ground", 0.0, source="site")
+    frac = {k: v / tot for k, v in groups.items()}
+    desc = "; ".join(f"{k[1]} on {k[0]}: {v:.0%}" for k, v in sorted(frac.items(), key=lambda kv: -kv[1]))
+    soft = [w.lower() for w in fc.get("soft_words", [])]
+    fmin = 1.0 - max(frac.values())
+    pen = min(1.0, fmin / 0.25)
+    piles = sum(v for k, v in frac.items() if k[1] == "pile")
+    soft_shallow = sum(v for k, v in frac.items() if k[1] == "shallow" and any(w in k[0].lower() for w in soft))
+    if fmin < 0.05:
+        s, why = 1.0, "one bearing stratum and one kind of foundation"
+    elif piles > 0.05 and soft_shallow > 0.05:
+        s, why = 1.0 - 0.8 * pen, "piles mixed with shallow footings on soft clay: they will settle differently"
+    else:
+        s, why = 1.0 - 0.4 * pen, "warning: foundations bear on different strata or mix piles and footings"
+    if not fc.get("differential"):
+        return Check(name + " (informative)", GROUP, s, f"{why}. {desc}", 0.0, source="site")
+    return Check(name, GROUP, s, f"{why}. {desc}", 1.0, value=s, source="site")
+
+
+def _check_cliff(td: Takedown, sub, site, cfg) -> Check | None:
+    cl = cfg.get("cliff")
+    name = "Nothing heavy near the cliff edge"
+    if not cl:
+        return None
+    from shapely.geometry import LineString
+    import shapely
+
+    lines = [LineString(l["points"]) for l in (getattr(site, "lines", []) or [])
+             if l.get("kind") == cl.get("line_kind", "cliff_top") and len(l.get("points", [])) >= 2]
+    if not lines:
+        return _na(name, "no cliff line in the site file", "site")
+    dist = float(cl.get("distance_m", 3.0))
+    heavy = float(cl.get("heavy_kPa", 25.0))
+    worst, load_near = 0.0, 0.0
+    who = []
+    for i, f in td.foundations.items():
+        x, y = f["_bx"], f["_by"]
+        near = np.zeros(len(x), bool)
+        for ln in lines:
+            near |= shapely.distance(ln, shapely.points(x, y)) <= dist
+        if not near.any():
+            continue
+        soil = np.array([(site.ground_zone(a, b) or {}).get("surface") != "rock" for a, b in zip(x, y)]) & near
+        if not soil.any():
+            continue
+        p = f["_bp"][soil]
+        load_near += float(f["_bl"][soil].sum())
+        worst = max(worst, float(p.max()))
+        if float(p.max()) > heavy:
+            who.append(f"{i} ({float(p.max()):.0f} kPa)")
+    s = ramp_score(worst, heavy, 2 * heavy) if worst > 0 else 1.0
+    d = (f"within {dist:g} m of the cliff top: {load_near:.0f} kN on the slope wash, peak {worst:.0f} kPa "
+         f"(heavy above {heavy:g} kPa)" + (": " + ", ".join(who[:5]) if who else ""))
+    return Check(name, GROUP, s, d, 0.5, value=worst, source="site")
+
+
+# ---------------------------------------------------------------- 5 floods
+def _space_floor(M: _Model, sub, sp):
+    """Measured lowest floor z under a space (min over its polygon), or its level elevation if none found."""
+    elev = sub.elevation(sp.level)
+    if sp.polygon is None or not math.isfinite(elev):
+        return (elev if math.isfinite(elev) else None), None, None, "no plan polygon: level elevation used"
+    pts = sample_polygon(sp.polygon, step=0.25, inset=0.1)
+    cells = M.cell_of(pts[:, 0], pts[:, 1])
+    el, zt = _floor_at(M, np.where(cells >= 0, cells, 0), elev, -1.5, 0.3)
+    ok = (el >= 0) & (cells >= 0)
+    if not ok.any():
+        return elev, pts, np.full(len(pts), elev), "no floor found under it: level elevation used"
+    z = np.where(ok, zt, elev)
+    return float(z.min()), pts, z, ""
+
+
+def _check_flood(td: Takedown, sub, site, cfg) -> list:
+    fl = cfg.get("flood") or {}
+    mode = fl.get("mode", "none")
+    name = "Floors above the flood"
+    if mode == "none":
+        return [_na(name, fl.get("reason", "no flood risk on this site (site report)"), "site")]
+    M = td.model
+    rows, tot, acc = [], 0.0, 0.0
+    if mode == "stream":
+        fb = float(fl["freeboard_m"])
+        rules = fl.get("levels_by_x", [])
+        for sp in sub.spaces.values():
+            if sp.type in OPEN_TYPES or sp.type in set(fl.get("not_enclosed", ["carport"])):
+                continue
+            zf, pts, z, note = _space_floor(M, sub, sp)
+            if zf is None:
+                continue
+            if pts is None:  # no polygon: the strictest level of the site
+                req = np.array([max([float(rr["flood_z"]) + fb for rr in rules] or [-np.inf])])
+                z = np.array([zf])
+            else:
+                req = np.full(len(pts), -np.inf)
+                for rr in rules:
+                    inx = (pts[:, 0] >= float(rr.get("x_min", -1e9))) & (pts[:, 0] < float(rr.get("x_max", 1e9)))
+                    req = np.where(inx, np.maximum(req, float(rr["flood_z"]) + fb), req)
+                if site is not None:
+                    fz = np.array([_num(site.flood_z(a, b), np.nan) for a, b in pts])
+                    req = np.fmax(req, fz + fb)
+            margin = float(np.min(z - req)) if np.isfinite(req).any() else 1.0
+            s = ramp_score(margin, 0.0, -fb)
+            a = max(sp.num("area_m2"), sp.polygon.area if sp.polygon is not None else 1.0)
+            tot += a
+            acc += s * a
+            rows.append((s, sp.id, zf, float(np.max(req)) if np.isfinite(req).any() else float("nan"), note))
+        src = "regulations B"
+    else:  # city: absolute minimum levels for rooms and parking
+        for sp in sub.spaces.values():
+            if sp.type in OPEN_TYPES:
+                continue
+            park = sp.type in PARKING
+            req = float(fl["parking_min_z"] if park else fl["room_min_z"])
+            bad = req - float(fl.get("zero_below_m", 0.15))
+            zf, _, _, note = _space_floor(M, sub, sp)
+            if zf is None:
+                continue
+            s = ramp_score(zf, req, bad)
+            a = max(sp.num("area_m2"), sp.polygon.area if sp.polygon is not None else 1.0)
+            tot += a
+            acc += s * a
+            rows.append((s, sp.id, zf, req, note))
+        src = "regulations B"
+    if tot <= 0:
+        return [Check(name, GROUP, 0.0, "no enclosed spaces to check", 2.0, source=src)]
+    rows.sort()
+    d = (f"area-weighted {acc / tot:.1%} of enclosed spaces have their lowest floor at or above the required level. "
+         "Lowest floor per space: " + "; ".join(f"{i} {z:+.2f} (needs {r:+.2f}){' ' + n if n else ''}"
+                                               for _, i, z, r, n in rows[:10]))
+    return [Check(name, GROUP, acc / tot, d, 2.0, value=acc / tot, source=src)]
+
+
+def _check_floodway(td: Takedown, sub, site, cfg) -> Check:
+    fw = cfg.get("floodway")
+    name = "Floodway kept clear"
+    if not fw:
+        return None
+    M = td.model
+    import shapely
+    from shapely.geometry import Polygon
+
+    zones = [(Polygon(f["polygon"]), float(f["z_100yr"])) for f in (getattr(site, "flood", []) or [])
+             if f.get("kind", "floodway") in fw.get("kinds", ["floodway"])]
+    if not zones:
+        return _na(name, "no floodway in the site file", "regulations B")
+    allowed = set(fw.get("allowed_types", ["column", "foundation"]))
+    x, y = M.xy(M.IC)
+    fz = np.full(len(M.IC), -np.inf)
+    for poly, z in zones:
+        fz = np.where(shapely.contains_xy(poly, x, y), np.maximum(fz, z), fz)
+    below = (M.Z0 < fz) & np.isfinite(fz) & ~np.isin(M.types[M.IE], ["glazing", "door"])
+    pier = below & np.isin(M.types[M.IE], list(allowed))
+    other = below & ~pier
+    a_pier = len(np.unique(M.IC[pier])) * M.cell_area
+    a_other = len(np.unique(M.IC[other])) * M.cell_area
+    who = sorted({M.ids[k] for k in np.unique(M.IE[other])})
+    mx = float(fw.get("max_pier_area_m2", 10.0))
+    s = ramp_score(a_pier, mx, 2 * mx) * ramp_score(a_other, 0.0, float(fw.get("other_zero_at_m2", 4.0)))
+    d = (f"below the 100-year flood in the flood path: piers/columns {a_pier:.1f} m2 (at most {mx:g}), "
+         f"other construction {a_other:.1f} m2" + (f" ({_fmt_ids(who)})" if who else ""))
+    return Check(name, GROUP, s, d, 1.0, value=a_pier, source="regulations B")
+
+
+def _check_ground_floor(td: Takedown, sub, site, cfg) -> Check:
+    gf = cfg.get("ground_floor")
+    if not gf:
+        return None
+    name = "Ground floor level"
+    M = td.model
+    rooms = [sp for sp in sub.spaces.values() if sp.type not in OPEN_TYPES and sp.type not in PARKING]
+    if not rooms:
+        return Check(name, GROUP, 0.0, "no rooms", 1.0, source="regulations A")
+    lowest_level = min(rooms, key=lambda s: sub.elevation(s.level) if math.isfinite(sub.elevation(s.level)) else 1e9).level
+    zs = [z for z in (_space_floor(M, sub, sp)[0] for sp in rooms if sp.level == lowest_level) if z is not None]
+    if not zs:
+        return Check(name, GROUP, 0.0, "ground floor not found", 1.0, source="regulations A")
+    z = float(min(zs))
+    crown = float(gf.get("street_crown_z", 0.0))
+    if site is not None and getattr(site, "street", None) and site.street.get("crown_z") is not None:
+        crown = float(site.street["crown_z"])
+    yard = float(gf.get("yard_z", 0.15))
+    lot = getattr(site, "lot", None)
+    if lot is not None:
+        pts = sample_polygon(lot, step=1.0)
+        g = site.ground_z(pts[:, 0], pts[:, 1])
+        if np.isfinite(g).any():
+            yard = float(np.nanmean(g))
+    lo = crown + float(gf["min_above_crown_m"])
+    hi = yard + float(gf["max_above_yard_m"])
+    s = min(ramp_score(z, lo, lo - 0.15), ramp_score(z, hi, hi + 0.30) if z > hi else 1.0)
+    d = (f"ground floor at z {z:+.2f}: needs >= street crown {crown:+.2f} + {gf['min_above_crown_m']} = {lo:+.2f} "
+         f"and <= average yard {yard:+.2f} + {gf['max_above_yard_m']} = {hi:+.2f}")
+    return Check(name, GROUP, s, d, 1.0, value=z, source="regulations A")
+
+
+# ---------------------------------------------------------------- 6 lateral system
+def _main_axis(sub, M: _Model) -> float:
+    ang, wts = [], []
+    for k in range(M.n):
+        if M.els[k].type != "wall":
+            continue
+        m = sub.elements[M.ids[k]].mesh
+        n = m.face_normals
+        vert = np.abs(n[:, 2]) < 0.1
+        if vert.any():
+            ang.append(np.arctan2(n[vert, 1], n[vert, 0]))
+            wts.append(m.area_faces[vert])
+    if not ang:
+        return 0.0
+    a, w = np.concatenate(ang), np.concatenate(wts)
+    return float(np.arctan2(np.sum(w * np.sin(4 * a)), np.sum(w * np.cos(4 * a))) / 4.0)
+
+
+def _storeys(sub, M: _Model):
+    levs = [(lid, float(lv.get("elevation", 0.0)), _num(lv.get("floor_to_floor"), 0.0))
+            for lid, lv in sub.levels.items()]
+    levs.sort(key=lambda t: t[1])
+    out = []
+    for i, (lid, e, ftf) in enumerate(levs):
+        top = levs[i + 1][1] if i + 1 < len(levs) else (e + ftf if ftf > 0 else e + 3.0)
+        if top - e < 1.8:
+            continue
+        out.append((lid, e, top))
+    return out
+
+
+def _wall_pieces(M: _Model, k: int, z: float, theta: float, tol_deg: float):
+    """Area (m2), length and thickness credited to the x and y main directions for wall k cut at z."""
+    from scipy import ndimage
+
+    iv = M.ivals(k)
+    cells = np.unique(M.IC[iv][(M.Z0[iv] <= z) & (M.Z1[iv] >= z)])
+    res = {"x": [], "y": []}
+    if len(cells) == 0:
+        return res
+    i0, j0, H, W, jj, ii = M.local(cells, 1)
+    mk = np.zeros((H, W), bool)
+    mk[jj, ii] = True
+    lab, nl = ndimage.label(mk, structure=np.ones((3, 3)))
+    c, s = math.cos(-theta), math.sin(-theta)
+    for li in range(1, nl + 1):
+        pj, pi = np.nonzero(lab == li)
+        x, y = pi * M.step, pj * M.step
+        u, v = c * x - s * y, s * x + c * y
+        A = len(pj) * M.cell_area
+        if len(pj) < 3:
+            continue
+        cov = np.cov(np.vstack([u, v]))
+        ev, evec = np.linalg.eigh(cov)
+        if ev[1] >= 9 * max(ev[0], 1e-12):
+            ang = math.degrees(math.atan2(evec[1, 1], evec[0, 1])) % 180.0
+            dx = min(ang, 180 - ang)
+            dy = abs(ang - 90)
+            Lp = math.sqrt(12 * ev[1]) + M.step
+            if dx <= tol_deg:
+                res["x"].append((A, Lp, A / Lp))
+            elif dy <= tol_deg:
+                res["y"].append((A, Lp, A / Lp))
+            continue
+        iu = np.round(u / M.step).astype(int)
+        iv = np.round(v / M.step).astype(int)
+        iu -= iu.min()
+        iv -= iv.min()
+        g = np.zeros((iv.max() + 1, iu.max() + 1), bool)
+        g[iv, iu] = True
+
+        def runs(a):
+            out = np.zeros(a.shape)
+            for r in range(a.shape[0]):
+                row = a[r]
+                if not row.any():
+                    continue
+                d = np.diff(np.r_[0, row.astype(int), 0])
+                st, en = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
+                for s0, e0 in zip(st, en):
+                    out[r, s0:e0] = e0 - s0
+            return out
+
+        ru = runs(g)[iv, iu]
+        rv = runs(g.T).T[iv, iu]
+        for key, m in (("x", ru >= 2 * rv), ("y", rv >= 2 * ru)):
+            if m.any():
+                Ap = m.sum() * M.cell_area
+                Lp = (ru if key == "x" else rv)[m].max() * M.step
+                res[key].append((Ap, Lp, Ap / max(Lp, M.step)))
+    return res
+
+
+def _check_lateral(td: Takedown, sub, site, cfg) -> list:
+    lc = cfg.get("lateral") or {}
+    names = ("Lateral system in both directions", "No soft storey", "Floor diaphragms")
+    if not lc.get("enabled"):
+        why = lc.get("reason", "no seismic design required here")
+        wind = " The whole-house wind check below covers lateral stability."
+        return [_na(n, why + wind, lc.get("source", "regulations A")) for n in names]
+    M = td.model
+    theta = _main_axis(sub, M)
+    tol = float(lc.get("axis_tol_deg", 20.0))
+    mats = set(lc.get("wall_materials", ["concrete", "masonry", "stone"]))
+    storeys = _storeys(sub, M)
+    if not storeys:
+        return [Check(names[0], GROUP, 0.0, "no storeys (levels) to check", 2.0, source="regulations A")]
+    S = td.supports
+    beams_on = {}
+    for k in range(M.n):
+        if M.els[k].type == "beam":
+            for t in np.unique(S.target[k]):
+                if t >= 0 and M.els[int(t)].type == "column":
+                    beams_on.setdefault(k, set()).add(int(t))
+    rows = []
+    for lid, e, top in storeys:
+        h = top - e
+        zc = e + min(1.2, 0.4 * h)
+        area = {"x": 0.0, "y": 0.0}
+        stiff = {"x": 0.0, "y": 0.0}
+        for k in range(M.n):
+            el = M.els[k]
+            if el.type == "wall" and (el.smat in mats or el.material in mats):
+                E = _E_kPa(el.smat or el.material, cfg)
+                for key, pieces in _wall_pieces(M, k, zc, theta, tol).items():
+                    for A, Lp, t in pieces:
+                        area[key] += A
+                        I = t * Lp ** 3 / 12.0
+                        stiff[key] += 1.0 / (h ** 3 / (3 * E * I) + 1.2 * h / (0.4 * E * A))
+            elif el.type == "column":
+                iv = M.ivals(k)
+                sel = (M.Z0[iv] <= zc) & (M.Z1[iv] >= zc)
+                if not sel.any():
+                    continue
+                cx, cy = M.xy(np.unique(M.IC[iv][sel]))
+                c, s = math.cos(-theta), math.sin(-theta)
+                u, v = c * cx - s * cy, s * cx + c * cy
+                A = len(cx) * M.cell_area
+                Iu = (np.var(v) + M.step ** 2 / 12) * A
+                Iv = (np.var(u) + M.step ** 2 / 12) * A
+                framed = any(k in cols for cols in beams_on.values())
+                f = 12.0 if framed else 3.0
+                E = _E_kPa(el.smat or "concrete", cfg)
+                stiff["x"] += f * E * Iu / h ** 3
+                stiff["y"] += f * E * Iv / h ** 3
+        frames = {"x": 0, "y": 0}
+        for b, cols in beams_on.items():
+            if len(cols) < 2:
+                continue
+            bz = float(np.median(M.cz0[b]))
+            if not (e < bz <= top + 0.5):
+                continue
+            cx, cy = M.xy(M.cells[b])
+            c, s = math.cos(-theta), math.sin(-theta)
+            u, v = c * cx - s * cy, s * cx + c * cy
+            frames["x" if np.ptp(u) >= np.ptp(v) else "y"] += 1
+        fa = _storey_floor_area(sub, M, lid, e, top)
+        rows.append({"level": lid, "e": e, "h": h, "area": area, "stiff": stiff, "frames": frames, "floor": fa})
+    rows = [r for r in rows if r["area"]["x"] + r["area"]["y"] > 0 or r["frames"]["x"] + r["frames"]["y"] > 0
+            or r is rows[0]]
+    mn = float(lc.get("min_wall_ratio", 0.015))
+    sc, parts = [], []
+    for r in rows:
+        for key in ("x", "y"):
+            ratio = r["area"][key] / max(r["floor"], 1e-6)
+            fs = 1.0 if r["frames"][key] >= 2 else (0.5 if r["frames"][key] == 1 else 0.0)
+            sc.append(max(ramp_score(ratio, mn, 0.0), fs))
+        parts.append(f"{r['level']}: walls {r['area']['x'] / max(r['floor'], 1e-6):.2%} / "
+                     f"{r['area']['y'] / max(r['floor'], 1e-6):.2%} of {r['floor']:.0f} m2, "
+                     f"frames {r['frames']['x']}/{r['frames']['y']}")
+    s1 = float(np.mean(sc)) if sc else 0.0
+    d1 = (f"concrete/masonry wall plan area cut at 1.2 m, per main direction (axis {math.degrees(theta):.0f} deg, "
+          f"+-{tol:g} deg) against {mn:.1%} of the storey's floor, or two portal frames: " + "; ".join(parts))
+    out = [Check(names[0], GROUP, s1, d1, 2.0, value=s1, source="regulations A")]
+    soft = float(lc.get("soft_storey_ratio", 0.7))
+    sc2, parts2 = [], []
+    for lo_r, hi_r in zip(rows[:-1], rows[1:]):
+        for key in ("x", "y"):
+            kl, kh = lo_r["stiff"][key], hi_r["stiff"][key]
+            if kh <= 0:
+                continue
+            q = kl / kh
+            sc2.append(ramp_score(q, soft, soft / 2))
+            parts2.append(f"{lo_r['level']}/{hi_r['level']} {key}: {q:.2f}")
+    s2 = float(np.mean(sc2)) if sc2 else 1.0
+    d2 = (f"lateral stiffness proxy (cantilever walls in shear and bending, columns 12EI/h3 in frames) of each "
+          f"storey against {soft:.0%} of the storey above: " + ("; ".join(parts2) if parts2 else "one storey"))
+    out.append(Check(names[1], GROUP, s2, d2, 1.0, value=s2, source="regulations B"))
+    out.append(_diaphragms(sub, M, storeys, lc))
+    return out
+
+
+def _storey_floor_area(sub, M: _Model, lid, e, top) -> float:
+    """The larger of the storey's floor (rooms or floor plates at its base) and the floor or roof it carries."""
+    a_sp = sum(sp.polygon.area for sp in sub.spaces.values() if sp.level == lid and sp.polygon is not None)
+    best = a_sp
+    for z in (e, top):
+        cells = []
+        for k in range(M.n):
+            if M.els[k].type in ("slab", "roof", "stair", "ramp", "foundation"):
+                cells.append(M.cells[k][np.abs(M.cz1[k] - z) <= 0.35])
+        if cells:
+            best = max(best, len(np.unique(np.concatenate(cells))) * M.cell_area)
+    return max(best, 1.0)
+
+
+def _diaphragms(sub, M: _Model, storeys, lc) -> Check:
+    from scipy import ndimage
+
+    mx = float(lc.get("max_opening_ratio", 0.5))
+    sc, parts = [], []
+    for lid, e, top in storeys[1:]:
+        cells = []
+        for k in range(M.n):
+            if M.els[k].type in ("slab", "roof"):
+                cells.append(M.cells[k][np.abs(M.cz1[k] - e) <= 0.35])
+        cells = np.unique(np.concatenate(cells)) if cells else np.zeros(0, np.int64)
+        if len(cells) < 10:
+            continue
+        i0, j0, H, W, jj, ii = M.local(cells, 2)
+        mk = np.zeros((H, W), bool)
+        mk[jj, ii] = True
+        filled = ndimage.binary_fill_holes(mk)
+        holes = filled & ~mk
+        ratio = holes.sum() / max(filled.sum(), 1)
+        lab, nl = ndimage.label(holes)
+        big = sorted((np.bincount(lab.ravel())[1:] * M.cell_area).tolist(), reverse=True) if nl else []
+        _, npieces = ndimage.label(mk, structure=np.ones((3, 3)))
+        sc.append(ramp_score(ratio, mx, mx + 0.25))
+        parts.append(f"{lid}: openings {ratio:.0%} of the floor" + (f" (largest {', '.join(f'{b:.1f}' for b in big[:3])} m2)"
+                                                                   if big else "") +
+                     (f", floor in {npieces} separate pieces" if npieces > 1 else ""))
+    if not sc:
+        return Check("Floor diaphragms", GROUP, 1.0, "no suspended floors", 0.5, source="regulations B")
+    s = float(np.mean(sc))
+    return Check("Floor diaphragms", GROUP, s, f"openings inside each floor against {mx:.0%} (SNI 1726 Table 13, "
+                 f"diaphragm discontinuity): " + "; ".join(parts), 0.5, value=s, source="regulations B")
+
+
+# ---------------------------------------------------------------- 7 wind
+def _check_wind(td: Takedown, sub, site, cfg) -> Check:
+    from scipy.spatial import ConvexHull
+
+    wc = cfg["wind"]
+    name = "Wind overturning and sliding"
+    M = td.model
+    gc = td.ground_load[0]
+    pts = [M.xy(c) for c in gc if len(c)]
+    if not pts:
+        return Check(name, GROUP, 0.0, "nothing bears on the ground", 1.0, source="site")
+    px = np.concatenate([p[0] for p in pts])
+    py = np.concatenate([p[1] for p in pts])
+    P = np.column_stack([px, py])
+    try:
+        hull = P[ConvexHull(P).vertices] if len(P) >= 3 else P
+    except Exception:
+        hull = P
+    Wd = sum(el.weight for el in M.els)
+    gx = sum(el.weight * el.centroid[0] for el in M.els) / max(Wd, 1e-9)
+    gy = sum(el.weight * el.centroid[1] for el in M.els) / max(Wd, 1e-9)
+    zbase = float(np.median(M.ground_top(px[::50], py[::50])))
+    q = 0.613 * float(wc["V_m_s"]) ** 2 * float(wc.get("exposure_factor", 1.0)) / 1000.0  # kPa
+    rs = float(wc.get("raster_m", 0.25))
+    tris = [sub.elements[M.ids[k]].mesh.triangles for k in range(M.n) if M.els[k].type not in ("foundation", "site")]
+    if not tris:
+        return Check(name, GROUP, 1.0, "nothing above the ground", 1.0, source="site")
+    T = np.concatenate(tris)
+    fs_min, worst = np.inf, None
+    for a in range(8):
+        phi = a * math.pi / 4
+        d = np.array([math.cos(phi), math.sin(phi)])
+        u = -math.sin(phi) * T[:, :, 0] + math.cos(phi) * T[:, :, 1]
+        tri2 = np.stack([u, T[:, :, 2], np.zeros_like(u)], axis=2)
+        u0, z0 = float(u.min()) - 1 + 0.0031, min(float(T[:, :, 2].min()), zbase) - 1 + 0.0017
+        nx = int((float(u.max()) - u0) / rs) + 3
+        ny = int((float(T[:, :, 2].max()) - z0) / rs) + 3
+        c, _, _ = _crossings(tri2, u0, z0, rs, nx, ny)
+        c = np.unique(c)
+        zc = z0 + (c // nx + 0.5) * rs
+        c = c[zc > zbase]
+        zc = zc[zc > zbase]
+        A = len(c) * rs * rs
+        if A <= 0:
+            continue
+        F = q * float(wc["Cp"]) * A
+        lever_z = float(zc.mean()) - zbase
+        lever_r = float(np.max(hull @ d)) - (gx * d[0] + gy * d[1])
+        fs_ot = (Wd * lever_r) / max(F * lever_z, 1e-9)
+        fs_sl = float(wc["friction"]) * Wd / max(F, 1e-9)
+        fs = min(fs_ot, fs_sl)
+        if fs < fs_min:
+            fs_min, worst = fs, (math.degrees(phi), A, F, fs_ot, fs_sl, lever_r)
+    if worst is None:
+        return Check(name, GROUP, 1.0, "no area exposed to wind", 1.0, source="site")
+    s = ramp_score(fs_min, float(wc["fs_required"]), float(wc.get("fs_zero", 1.0)))
+    ang, A, F, fo, fsl, lr = worst
+    d = (f"q = 0.613 V2 x {wc.get('exposure_factor', 1.0)} = {q:.2f} kPa (V {wc['V_m_s']} m/s), Cp {wc['Cp']}: "
+         f"worst wind towards {ang:.0f} deg on {A:.0f} m2 gives {F:.0f} kN against {Wd:.0f} kN of self-weight; "
+         f"overturning FS {fo:.2f} (weight {lr:.2f} m inside the leeward edge of the ground contacts), sliding FS "
+         f"{fsl:.2f} (friction {wc['friction']}); need {wc['fs_required']}")
+    return Check(name, GROUP, s, d, 1.0, value=fs_min, source="site")

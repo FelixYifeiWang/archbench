@@ -1,0 +1,21 @@
+schema_version = "1.4"
+artifacts = ["/app/output"]
+
+[task]
+name = "archbench/smoke-hello"
+version = "0.1.0"
+description = "harness smoke test: write and run a small script"
+authors = []
+keywords = ["smoke"]
+
+[verifier]
+timeout_sec = 120.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048

@@ -1,0 +1,84 @@
+# grader2/light.py: rays for shelter, ceiling heights, light and air, privacy, rain at openings, sun on glazing.
+# Sources: B = brief.md, RA / RB = regulations.md Part A / Part B, S = site_report.md / site.json.
+light:
+  latitude: -6.9                # S: latitude 6.9 S (used only if site.json has none)
+  glass_transmittance: 0.7      # per glazing element crossed
+  grid: 0.5
+  max_points_per_room: 300
+
+  checks:
+    roof_cover:                 # B priority 3: "The rain must never get in: not through the roof"; parking "covered"
+      source: brief
+      weight: 1.5
+      good: 0.98
+      bad: 0.5
+    drying_yard_cover:          # B: "Service kitchen and laundry: for the housekeeper, with a covered drying yard"
+      kind: outdoor_shelter
+      source: brief
+      weight: 0.5
+      name_regex: "dry|jemur"
+      types: []                 # only spaces named as a drying yard
+      min_covered_m2: 4.0       # two or three drying racks
+    ceiling_height:             # RB Ceiling height (Kepmen 403/2002)
+      source: regulations B
+      weight: 1.0
+      rules:
+        - {types: [living, dining, kitchen, bedroom, study, workroom, family_room], min: 2.40, average_min: 2.80}
+        - {types: [bathroom, wc, laundry, service, pantry, storage, dressing], min: 2.20}
+    enclosure:                  # B: "At ground level the house must feel secure"; the parking may be open
+      source: brief
+      weight: 1.0
+      allowance: 0.10
+      bad: 0.5
+      exclude_types: [carport]
+    glazing_ratio:              # RB Light and air: daylight openings >= 10% of each habitable room's floor (Kepmen 403)
+      source: regulations B
+      weight: 1.0
+      target: 0.10
+    openable_ratio:             # RB Light and air: ventilation openings >= 5% (Kepmen 403)
+      kind: glazing_ratio
+      measure: openable
+      source: regulations B
+      weight: 1.0
+      target: 0.05
+    daylight:                   # B priority 1 and "Dark rooms in the middle of the house"; no DF rule: project quality
+      source: project quality
+      weight: 1.0
+      median_target: 1.5
+      height: 0.85
+      inset: 0.5
+      rays: 384
+      irc: {enabled: true, R: 0.6, R_fw: 0.5, R_cw: 0.8}   # B: "white walls"
+    cross_ventilation:          # RB Cross-ventilation: openable windows on two sides, or one side plus a high vent
+      source: regulations B
+      weight: 1.5
+      types: [living, dining, kitchen, bedroom, study, workroom, family_room]
+      min_side_m2: 0.1          # an openable area that counts as a side
+      high_vent_m: 1.8          # a vent whose bottom is at least 1.8 m above the floor
+      min_sky: 0.15             # share of outward rays reaching outside air (street, court, yard)
+    privacy:                    # RB Privacy; B: "Nobody on the street or in the neighbours' upstairs windows should see into our bedrooms or bathrooms"
+      source: regulations B
+      weight: 1.5
+      types: [bedroom, bathroom, wc]
+      height: 1.2               # target points in the rooms (0.5 m grid)
+      window_grid: 3            # 3 x 3 eye points over each neighbour window of site.json
+      street_eye: 1.6           # RB: from the street at 1.6 m eye height above the crown
+      street_step: 1.0
+      street_extend_m: 10.0     # along the street beyond the frontage
+    rain_shelter:               # RB Rain: every opening window and door to outside sheltered from rain at 30 deg from vertical
+      source: regulations B
+      weight: 1.25
+      angle_from_vertical: 30
+      azimuth_offsets: [-85, -60, -30, 0, 30, 60, 85]   # outward half-space, degrees from the opening's normal
+      door_exclude_types: [garage, carport]              # car openings are not doors to the rooms
+    solar_gain:                 # B priority 3 "stay cool without air conditioning", "not a glass box that cooks in the sun"
+      source: project quality
+      weight: 0.75
+      day: 80                   # equinox: the sun nearly overhead
+      from_h: 10
+      to_h: 15
+      # Reference: an unshaded house with the minimum 10% glazing, evenly on four facades. At 6.9 S on the equinox
+      # the sun is nearly overhead and passes slightly north: between 10:00 and 15:00 the north facade is sunlit
+      # 5 h, east 2 h, west 3 h, south 0 h: on average half the 5 h. 0.10 x 2.5 h = 0.25 m2h per m2 of floor.
+      reference: 0.25           # score 0 at the reference
+      good: 0.05                # full marks at a fifth of it (deep eaves and shading)

@@ -1,0 +1,22 @@
+task: pilotis-villa
+height_datum: 0.0
+max_height_m: 11.0
+levels: [3, 3]
+net_floor_area_m2: [300, 520]
+program:
+  - {type: garage, level: "#0", count: 1, min_area: 40}
+  - {type: entrance, level: "#0", count: 1, min_area: 12}
+  - {type: service, level: "#0", count: 2, min_area: 6}
+  - {type: living, level: "#1", count: 1, min_area: 50}
+  - {type: kitchen, level: "#1", count: 1, min_area: 10}
+  - {type: bedroom, count: 3, min_area: 12}
+  - {type: bathroom, count: 2, min_area: 4}
+  - {type: terrace, level: "#1", count: 1, min_area: 60}
+  - {type: roof_garden, level: "#2", count: 1, min_area: 40}
+checks:
+  - {kind: spaces_within_zone, label: "all rooms inside the buildable square", types: enclosed, zone: buildable}
+  - {kind: level_elevation, label: "main floor raised 3.0-4.2 m above the meadow", level: "#1", min: 3.0, max: 4.2}
+  - {kind: enclosed_ratio, label: "ground floor mostly open: enclosed <= 55% of main floor", level: "#0", of_level: "#1", max: 0.55}
+  - {kind: footprint_box, label: "main floor is a compact near-square, 17-24 m a side", level: "#1", side: [17, 24], min_aspect: 0.8}
+  - {kind: inside_footprint, label: "the main-floor terrace lies inside the main floor outline", types: [terrace], level: "#1"}
+  - {kind: ramp_surface, label: "a walkable ramp links the floors (>= 25 m2 of 3-12 deg surface)", min_area: 25, min_deg: 3, max_deg: 12}

@@ -1,0 +1,7 @@
+# Newest model of each tier from each provider: these get extra repeats (k = 3 in all).
+anthropic/claude-fable-5-2
+anthropic/claude-opus-5-5
+anthropic/claude-sonnet-5-5
+anthropic/claude-haiku-5-5
+openai/gpt-6.2-sol
+openai/gpt-6.2-astra

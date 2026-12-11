@@ -1,0 +1,70 @@
+# rules.py (grader v2): planning and site rules, envelope and roofs for stream-retreat (Stewart Township, PA).
+# Each limit names its clause in regulations.md (A = law, B = project standards), site_report.md or brief.md.
+# Scores fall linearly from 1 at the limit to 0 at `zero_at*`.
+rules:
+  within:
+    name: within the survey area
+    source: site
+    boundary: survey_area
+    min_fraction: 0.995
+    zero_at: 0.90
+    tolerance_m: 0.10
+  height:
+    name: height above mean perimeter ground (zoning)
+    source: regulations A
+    method: perimeter_mean        # zoning: "from the mean level of the ground along the building's perimeter to its highest point"
+    max_m: 10.7                   # 35 ft
+    exempt_m: 0                   # the zoning text exempts nothing
+    zero_at_m: 11.7
+  footprint:
+    name: lot coverage (zoning, informative)
+    source: regulations A
+    binding: false                # 20% of the lot; the lot is not given, only the survey area inside a large property
+    note: "lot coverage at most 20% of the lot; the lot is not given, so this does not bind"
+  earth_disturbance:
+    name: earth disturbance under 1 acre (Ch. 102)
+    source: regulations A
+    max_m2: 4047                  # §102.5: 1 acre triggers an NPDES permit and the 45.7 m riparian buffer
+    strip_m: 3.0                  # Part B Earth disturbance: plus a 3 m working strip around the building
+    contact_tol_m: 0.3            # faces within 0.3 m of the ground count as built on the ground (ledge is +-0.3 m)
+    zero_at_m2: 5000
+  water_edge:
+    name: no fill or paving within 2 m of the water (B)
+    source: regulations B
+    buffer_m: 2.0                 # Part B In the stream: "No fill or paving within 2 m of the normal water edge"
+    count_types: [site, slab, wall, ramp, other]   # piers (columns, footings) are excepted; stairs down to the water allowed
+    zero_at_m2: 10
+  floodway:
+    name: floodway structures (Ch. 105, informative)
+    source: regulations A
+    distance_m: 15.2              # §105.1: the channel and 15.2 m (50 ft) from the top of each bank
+  trees:
+    name: hemlocks kept clear (B)
+    source: regulations B
+    clearance_m: 1.5              # Part B Trees: nothing within 1.5 m of a protected tree's trunk
+    below_crown: true             # "Branches may be passed around": only parts below the crown base count
+    crown_base_fraction: 0.5      # site.json gives no crown base: take half the tree's height (hemlocks 24-27 m)
+    crown_base_default_m: 3.0
+    paving_over_trunk: false
+  envelope:
+    source: regulations A
+    limits: {roof: 0.15, window: 1.70}                # 2021 IECC CZ 5A: roof U <= 0.15, window U <= 1.70
+    wall_by_kind: {framed: 0.34, mass: 0.47}          # walls: framed (timber) 0.34, mass (stone or concrete) 0.47
+    mass_materials: [stone, concrete, masonry]
+    thickness_tol: 0.20
+    unheated_types: [garage, carport]
+    names: {wall: "envelope U: walls (IECC)", roof: "envelope U: roofs (IECC)", window: "envelope U: windows (IECC)"}
+  roof_drainage:
+    name: roof falls and no ponding (B)
+    source: regulations B
+    min_fall: 0.02                # Part B Roofs: at least 2% to outlets or edges, no low points
+    pond_tol_m: 0.01
+    grid_m: 0.25
+    weight: 1.5                   # brief priority 4: "roofs that leak" are what the clients fear
+  not_scored:
+    - {rule: "DEP permit for work in the floodway", source: "25 Pa. Code §105.11",
+       reason: "a permit the clients apply for; the Part B standards for it are scored (water edge, piers)"}
+    - {rule: "erosion and sediment control plan", source: "25 Pa. Code §102.4(b)", reason: "a document, not the design"}
+    - {rule: "setbacks 9.1 m / 7.6 m", source: "zoning", reason: "the survey area lies well inside the property"}
+    - {rule: "smoke alarms in every sleeping room and storey", source: "IRC R314", reason: "not part of the delivered model"}
+    - {rule: "sprinklers offered by the builder", source: "Act 1 of 2011", reason: "a builder's obligation"}

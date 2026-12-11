@@ -1,0 +1,98 @@
+# grader2/light.py: rays for shelter, ceiling heights, glazing, daylight, sun, the north view and guards.
+# Sources: B = brief.md, RA / RB = regulations.md Part A / Part B, S = site_report.md / site.json.
+light:
+  latitude: 48.9                # S: latitude 48.9 N (used only if site.json has none)
+  glass_transmittance: 0.7      # light transmittance per glazing element crossed (a double-glazed unit)
+  trees:
+    crown_transmittance: 0.5    # orchard crowns pass about half the light across their diameter
+    crown_base_frac: 0.3        # crown from 30% of the tree height (site.json heights 5-7 m) to the top
+  woods:
+    halving_m: 10.0             # woods (site.json features, up to their top_z): light halves per 10 m of canopy
+  grid: 0.5                     # m, sample grid in each room
+  max_points_per_room: 300
+
+  checks:
+    roof_cover:                 # B priority 4: "The roof must keep the rain out without fail"
+      source: brief
+      weight: 1.5
+      good: 0.98                # share of floor under a roof or slab for full marks
+      bad: 0.5
+    outdoor_shelter:            # B: "A sheltered outdoor room: lunch for 8-10, out of the wind, usable in light rain"
+      source: brief
+      weight: 0.75
+      name_regex: "shelter|covered|loggia|outdoor room|lunch|veranda|porch|pergola|preau|abri"
+      types: [terrace, courtyard, roof_garden, balcony, other]
+      min_covered_m2: 15.0      # a table for 10 with chairs and passage, about 1.5 m2 per person
+    ceiling_height:             # RB "Clear ceiling height"; first match wins
+      source: regulations B
+      weight: 1.0
+      rules:
+        - {users: [staff], types: [bedroom, bathroom, wc, study, family_room, living, dining], min: 2.20}  # staff rooms 2.20
+        - {types: [living, dining, bedroom, study, workroom, family_room], min: 2.50}                      # habitable 2.50
+        - {types: [kitchen, pantry, bathroom, wc, dressing, entrance, hall, circulation, laundry, service], min: 2.20}
+        - {types: [garage], min: 2.10}                                                                     # garage 2.10
+      beam_min: 2.10            # RB: under beams >= 2.10
+    enclosure:                  # B priority 4: "draughty rooms we could never heat"; contract: openings are real holes
+      source: brief
+      weight: 1.0
+      allowance: 0.10           # share of rays that may leave through exterior door openings
+      bad: 0.5
+      exclude_types: [carport]
+    glazing_ratio:              # RA RE2020 (arrete of 4 Aug 2021, art. 23): glazed openings >= 1/6 of habitable floor
+      source: regulations A
+      weight: 0.75
+      mode: house
+      target: 0.1667
+      # surface habitable (CCH R.156-1): rooms of the dwelling, not garages, cellars, stairs, terraces
+      types: [living, dining, kitchen, pantry, bedroom, bathroom, wc, dressing, study, workroom, family_room,
+              entrance, hall, circulation, laundry, service]
+    fresh_air:                  # RB "Fresh air": every habitable room has windows that open
+      kind: openable_windows
+      source: regulations B
+      weight: 0.5
+      min_m2: 0.1
+    daylight:                   # RB "Daylight": EN 17037 minimum, 300 lx over 50% and 100 lx over 95% of the floor
+      source: regulations B
+      weight: 1.5
+      # DF targets from EN 17037: D = E_target / E_v,d,med. The median external diffuse illuminance for
+      # Paris (48.9 N) is about 14,500 lx: 300 / 14,500 = 2.07% -> 2.1%; 100 / 14,500 = 0.69% -> 0.7%.
+      targets:
+        - {df: 2.1, fraction: 0.50}
+        - {df: 0.7, fraction: 0.95}
+      height: 0.85              # EN 17037 reference plane
+      inset: 0.5                # band along the walls left out of the grid
+      rays: 384                 # cosine-weighted rays per point (CIE overcast sky)
+      irc: {enabled: true, R: 0.5, R_fw: 0.4, R_cw: 0.7}   # BRE split-flux reflected component, light finishes (B: "light colours")
+    sun_living:                 # RB "Sun": one living space gets >= 1.5 h of direct sun on 21 March (EN 17037 minimum)
+      source: regulations B
+      weight: 1.0
+      types: [living, dining, kitchen, family_room]
+      day: 80                   # 21 March
+      step_min: 10
+      min_altitude_deg: 11      # EN 17037 ignores sun below a latitude-dependent altitude; ~11 deg taken for 49 N
+      target_h: 1.5
+    sun_outdoor:                # B: "sitting in the sun ... We come here for the sun"; the sunny private outdoor place
+      source: brief
+      weight: 1.0
+      types: [terrace, courtyard, roof_garden, balcony]
+      days: [80, 172]           # 21 March and 21 June
+      target_h: 4.0             # mean direct sun hours over the best outdoor space
+      height: 0.5               # sitting or lying
+    view:                       # B priority 1: "the long view north over the river valley ... from the rooms where we spend the day"
+      source: brief
+      weight: 2.0
+      view_id: valley-north     # S: bearings 330-30, 10 km
+      types: [living, dining, kitchen, family_room, study, workroom]
+      eye_height: 1.2           # seated
+      elevations: [-3.0, 3.0]
+      n_elevations: 5
+      bearing_step: 3.0
+      near_m: 200               # terrain and trees that block within 200 m (the crest meadow) block the view;
+                                # beyond, the ground and the low north woods (top_z -5) are the view itself
+      target: 0.5               # mean share of the view cone seen from the eye points of a room
+    low_sill_guards:            # RA CCH R.134-59: above the ground floor, a window with sill < 0.90 m has protection to 1.00 m
+      source: regulations A
+      weight: 0.5
+      sill_m: 0.90
+      guard_top_m: 1.00
+      reach_m: 0.3

@@ -1,0 +1,10 @@
+# Copy to infra/ssh_config (ignored by git) and fill in your host.
+Host archbench
+  HostName <host ip or name>
+  User ubuntu
+  IdentityFile ~/.ssh/<your key>.pem
+  IdentitiesOnly yes
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile infra/known_hosts
+  ServerAliveInterval 30
+  ConnectTimeout 10

@@ -1,0 +1,29 @@
+# vehicle.py (grader v2): cars for city-lot-house. Hybrid A* with the design car from the street into the lot.
+vehicle:
+  source: regulations B                 # "Cars" row of Part B
+  car:
+    length: 4.7                         # regulations B: two cars, each 4.7 m long
+    width: 1.8                          #   1.8 m wide
+    turning_circle: 11.0                #   11.0 m turning circle; rear-axle radius taken as 11/2 - 1.8/2
+    rear_overhang: 0.22                 # typical compact car (not in the documents)
+    margin: 0.10
+  reverse: true                         # nothing forbids reversing in or out on this narrow street
+  reverse_penalty: 2.0
+  access: [street_frontage]             # site.json: the whole south edge fronts the street
+  drive_area: lot                       # the cars stay on the lot and the street, never on the neighbours'
+  street: true                          # site.json street polygon (6 m right-of-way, y -6 to 0)
+  cars: 2                               # brief: Parking | 2 cars
+  types: [carport, garage]
+  gap: 0.6
+  side: 0.5
+  end: 1.0
+  others_parked: true                   # regulations B: "Each can drive in from the street, and out again, without the other car moving"
+  max_slope: 0.15
+  max_step: 0.15
+  clear_height: 2.2
+  tree_clearance: 0.3
+  obstacle_features: []
+  cell: 0.25
+  headings: 72
+  time_budget_s: 100
+  search_cap_s: 25

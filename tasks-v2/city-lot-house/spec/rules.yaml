@@ -1,0 +1,112 @@
+# rules.py (grader v2): planning and site rules, envelope and roofs for city-lot-house (Bandung, RDTR zone R-3).
+# Each limit names its clause in regulations.md (A = law, B = project standards), site_report.md or brief.md.
+# Scores fall linearly from 1 at the limit to 0 at `zero_at*`.
+rules:
+  within:
+    name: within the lot
+    source: site
+    boundary: lot                 # site_report: the lot 12.2 x 25.0 m
+    min_fraction: 0.995
+    zero_at: 0.90
+    tolerance_m: 0.05
+  height:
+    name: storeys (Perda 5/2022 art. 102)
+    source: regulations A
+    method: storeys               # levels carrying enclosed rooms; a roof terrace with only a stair is not a storey
+    max_storeys: 3                # RDTR / Perda 5/2022 art. 102: at most 3 storeys
+    not_room_types: [stair]
+    merge_m: 0.5
+    claim_method: perimeter_mean  # building_height() for the claims: highest point above the mean perimeter ground
+  footprint:
+    name: KDB building coverage (RDTR)
+    source: regulations A
+    max_fraction: 0.60            # RDTR R-3: KDB = footprint / lot area <= 60%; lot area from site.json (305 m²)
+    zero_at: 0.70
+    eaves_excluded_m: 0           # the regulation excludes nothing
+  klb:
+    name: KLB floor area ratio (RDTR)
+    source: regulations A
+    max: 1.80                     # RDTR R-3: total floor area of all storeys / lot area <= 1.80
+    zero_at: 2.10
+    close_m: 0.3                  # interior walls between room polygons count as floor area
+  kdh:
+    name: KDH green area (RDTR)
+    source: regulations A
+    min_fraction: 0.15            # RDTR R-3: planted ground open to the sky / lot >= 15%; roof gardens do not count
+    zero_at: 0.10
+  gsb:
+    name: front building line GSB 3.0 m (RDTR)
+    source: regulations A
+    distance_m: 3.0               # GSB: half the 6 m right-of-way; only a fence, a gate and an open carport roof in front
+    zero_at_m: 1.5
+    grade_max_m: 0.6              # slabs, steps and ramps lying on the ground are paving, not building
+  rear_clearance:
+    name: rear clearance 1.5 m (Perda 6/2023)
+    source: regulations A
+    distance_m: 1.5               # rear clearance in a row of houses: half the GSB
+    zero_at_m: 0.5
+    grade_max_m: 0.6
+  boundary_walls:
+    name: boundary walls without openings (Perda 6/2023)
+    name_height: boundary walls at most 7 m (Perda 6/2023)
+    source: regulations A
+    zone_m: 0.3                   # a wall within 0.3 m of a side or rear boundary stands on it
+    ray_step_m: 0.15
+    open_zero_m2: 0.5             # "no openings of any kind (windows, vents, glass blocks)"
+    max_height_m: 7.0             # "at most 7 m high"
+    height_zero_at_m: 8.0
+  light_wells:
+    name: open courts for light and air (Perda 6/2023)
+    source: regulations A
+    min_w_m: 2.0                  # an open space at least 2 x 3 m, open to the sky,
+    min_l_m: 3.0
+    per_depth_m: 15.0             # for every 15 m of building depth, where there is no side clearance
+    grid_m: 0.25
+    side_clearance_m: 1.0
+  fences:
+    name: street fence (Perda 6/2023)
+    source: regulations A
+    street_only: true
+    street_within_m: 1.0
+    max_height_m: 1.5             # street fence at most 1.50 m high,
+    see_through_above_m: 1.0      # and see-through above 1.00 m
+    min_open_fraction: 0.3
+    weight: 0.5
+  ground_floor_level:
+    name: ground floor level (Perda 14/2018 art. 54)
+    source: regulations A
+    street_crown_z: 0.0           # site_report: z = 0 is the crown of the street
+    min_above_street_m: 0.25      # at least 0.25 m above the crown of the street in front
+    max_above_yard_m: 1.20        # no more than 1.20 m above the average level of the yard
+    exclude_types: [garage, carport]
+    weight: 0.5
+  envelope:
+    skip: "regulations.md sets no energy or U-value rule for this house"
+  roof_drainage:
+    name: roof falls and no ponding (B)
+    source: regulations B
+    min_fall: 0.02                # Part B Roofs: flat roofs fall at least 2% to their outlets
+    tiled_min_deg: 30             # pitched roofs of tiles at least 30 degrees
+    pond_tol_m: 0.01              # no low points where water can stand
+    grid_m: 0.25
+    weight: 1.5                   # brief priority 3: "the rain must never get in"
+  water_tank:
+    name: 2,000 l water tank up high (B)
+    source: regulations B
+    min_capacity_l: 2000          # Part B Water tank: a 2,000-litre tank on a high part of the structure
+    min_above_top_floor_m: 1.0    # its base above the top floor (or standing on the roof)
+    weight: 0.5
+  infiltration:
+    name: infiltration wells (art. 62, 75; SNI 03-2453-2002)
+    source: regulations A
+    m3_per_100m2: 4.6             # site_report: about 4.6 m³ of well volume per 100 m² of roof and paving
+    min_from_foundation_m: 1.0    # wells at least 1 m from foundations
+    min_from_septic_m: 5.0        # and 5 m from the septic tank
+  not_scored:
+    - {rule: "building approval (PBG) and certificate of fitness (SLF)", source: "Perda 6/2023",
+       reason: "approvals by the city"}
+    - {rule: "North Bandung Area (KBU) limits", source: "RDTR", reason: "the lot is outside the KBU"}
+    - {rule: "no barbed wire on the street fence", source: "Perda 6/2023", reason: "fence details are not modelled"}
+    - {rule: "septic tank and wells 10 m from any well", source: "site_report", reason: "no drinking-water well is planned"}
+    - {rule: "biopores or a bioswale for part of the volume", source: "Perda 6/2023 art. 62",
+       reason: "counted only when modelled as fixtures named biopore or bioswale"}

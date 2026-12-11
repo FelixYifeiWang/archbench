@@ -1,0 +1,62 @@
+# grader2/walk.py: people walking through the house on its geometry (2.5D navigation grid).
+# Sources: B = brief.md, RA / RB = regulations.md Part A / Part B. Lengths in metres.
+walk:
+  # ---------------------------------------------------------------- the walking person and the grid (grader norms)
+  cell: 0.10
+  max_columns: 1600000
+  margin: 3.0
+  body_height: 1.95
+  body_radius: 0.30
+  max_step: 0.22          # RB risers <= 0.18 m; the 0.25 m flood step at the door is climbed, a 0.5 m ledge is not
+  max_slope_deg: 40
+  roof_max_slope_deg: 10
+  snap_radius: 5.0        # site.json access "street-frontage" (6.1, 0); the gate is anywhere on the 12.2 m frontage
+
+  reach:
+    source: regulations B   # RB "Reaching the rooms: Every room can be reached on foot from the street gate through doors and stairs."
+
+  doors:
+    source: regulations B
+    width: 0.80             # RB Doors: "Clear width >= 0.80 m,
+    height: 2.05            #      clear height >= 2.05 m"
+    external: true
+
+  # hallways: none. regulations.md sets no corridor width for this house.
+  # ramps: none. regulations.md sets no ramp rule (the parking ramp is vehicle.py's).
+
+  stairs:
+    source: regulations B
+    riser_max: 0.18             # RB Stairs: "Riser <= 0.18 m"
+    going_min: 0.25             # RB Stairs: "Tread >= 0.25 m"
+    width_min: 0.90             # RB Stairs: "Width >= 0.90 m"
+    headroom_min: 2.00          # RB Stairs: "Headroom >= 2.00 m"
+    risers_per_flight_max: 16   # RB Stairs: "At most 16 risers between landings"
+
+  guards:
+    source: regulations B
+    trigger: 0.75           # RB Guards: "Wherever a walking surface is more than 0.75 m above the floor or ground beside it"
+    probe: 0.50             # grader norm: "beside it" = the lowest surface within 0.5 m beyond the edge
+    height: 1.00            # RB Guards: "a guard at least 1.00 m high,
+    gaps: [[99, 0.10]]      #      with gaps under 0.10 m"
+
+  routes:
+    - name: visitors to the guest WC not through bedrooms
+      source: brief
+      # B "Must never happen: visitors walking through our bedrooms to reach a WC"; B "Guest WC: For visitors,
+      # near the living room". From the street or the entrance to a guest or shared WC (or one named guest /
+      # visitor / powder) without entering a bedroom or a wardrobe.
+      from: [access, {types: [entrance]}]
+      to: [{types: [wc], users: [guest, shared]}, {types: [wc, bathroom], name: "guest|visitor|powder"}]
+      each: false
+      avoid: [{types: [bedroom, dressing]}]
+    - name: the housekeeper's work not through the living room
+      source: brief
+      # B "Must never happen: the housekeeper's work passing through the living room"; B "Must be together:
+      # service kitchen, laundry, drying yard and the housekeeper's room". Every pair of: the service kitchen,
+      # the laundry and drying yard, the housekeeper's room and the street is linked without the living room.
+      between:
+        - [{types: [kitchen, service], users: [staff]}, {name: "service kitchen|dirty kitchen|wet kitchen|dapur"}]
+        - [{types: [laundry]}, {name: "laundry|drying|dry yard|jemuran"}]
+        - [{types: [bedroom], users: [staff]}, {name: "housekeeper|maid"}]
+        - access
+      avoid: [{types: [living]}]

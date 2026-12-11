@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archbench design results</title>
+<meta name="claude:search" content="Results of an architecture design benchmark: AI models read a client's brief, a site survey and local rules, then deliver a house as a 3D model with plans and sections, reviewed by a deterministic grader as a building permit would be, with a pass rate and a weighted score. A ruled leaderboard, a gallery of each model's design, and a 3D viewer to orbit a design, cut it like a plan, or walk a little figure through it. Like a model leaderboard crossed with an architecture jury's pin-up.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE an architecture jury's pin-up, set like a drawing sheet: hairline rules, plain lettering, few words
+   PICTURE the ruled leaderboard on the first screen; each design opens as a study model to orbit or walk
+   COLOUR white sheet and black ink; provider colours carry the data; the model is card and balsa
+   TYPE Archivo semi-condensed for titles, Archivo text, tabular figures */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#141414,#ecebe8);--mute:light-dark(#5b5b58,#a3a29e);--rule:light-dark(#dad9d4,#30302d);--soft:light-dark(#f4f3ef,#1b1b19);--oai:light-dark(#2457a6,#7fa8ee);--ant:light-dark(#bd4c25,#ec8b62);--bad:light-dark(#b3261e,#ff8f84);--good:light-dark(#1d6b35,#72d08e);--sky:light-dark(#e8eae4,#1b1d1b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+[hidden]{display:none!important}
+img{max-width:100%;display:block}
+h1,h2,h3,h4{font-weight:700;font-stretch:87.5%;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5.2vw,52px);letter-spacing:-.01em}
+h2{font-size:clamp(26px,3.2vw,34px)}
+h3{font-size:21px}
+h4{font-size:17px;margin:18px 0 8px}
+p{margin:0 0 10px;max-width:70ch}
+a{color:inherit}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+code{font-size:.92em;overflow-wrap:anywhere}
+.n{font-variant-numeric:tabular-nums}
+.mute{color:var(--mute)}
+.bad{color:var(--bad)}.good{color:var(--good)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.scroll{overflow-x:auto}
+/* sheet header */
+.top{border-top:5px solid var(--ink);border-bottom:1px solid var(--ink);background:var(--bg);position:relative;z-index:5}
+@media(min-width:900px){.top{position:sticky;top:0}}
+.top .wrap{display:flex;align-items:center;gap:4px 22px;flex-wrap:wrap;min-height:52px}
+.mark{font-weight:800;font-stretch:87.5%;font-size:19px;text-decoration:none;margin-right:auto}
+.top nav{display:flex;gap:18px;overflow-x:auto;scrollbar-width:none}
+.top nav a{flex:none}
+@media(max-width:600px){.top .wrap{flex-wrap:nowrap;gap:14px}.top nav{gap:14px}.top nav a{font-size:15px}}
+.top nav a{text-decoration:none;color:var(--mute);font-weight:500;padding:12px 0}
+.top nav a:hover{color:var(--ink)}
+.intro{padding-top:clamp(22px,3.5vw,40px);padding-bottom:6px}
+.lede{font-size:17px;color:var(--mute);margin:10px 0 0;max-width:64ch}
+.tally{font-size:17px;margin:10px 0 0;max-width:64ch}.tally b{font-weight:700}
+section{padding:clamp(26px,4vw,48px) 0}
+.sh{display:flex;justify-content:space-between;align-items:baseline;gap:6px 24px;flex-wrap:wrap;border-top:2px solid var(--ink);padding-top:12px;margin-bottom:10px}
+.sh p{margin:0;color:var(--mute);font-size:15px}
+#board{padding-top:18px}
+/* leaderboard */
+.head,.row{display:grid;grid-template-columns:2rem minmax(10rem,15rem) 4.2rem minmax(0,1fr) repeat(3,3.3rem) 4.4rem 3.8rem;gap:12px;align-items:center}
+.ps{font-size:14px;font-variant-numeric:tabular-nums;text-align:right}.pm{font-weight:400;color:var(--mute);font-size:12px}
+.head{font-size:13px;color:var(--mute);padding:0 8px 6px;border-bottom:1px solid var(--ink)}
+.r{text-align:right}
+.row{padding:9px 8px;border-bottom:1px solid var(--rule);cursor:pointer}
+.row:hover,.row[aria-expanded=true]{background:var(--soft)}
+.rk{color:var(--mute);font-variant-numeric:tabular-nums}
+.who b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who span{display:block;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.track{position:relative;height:24px;background:repeating-linear-gradient(90deg,var(--rule) 0 1px,transparent 1px 25%);border-right:1px solid var(--rule)}
+.bar{position:absolute;left:0;top:7px;height:10px}
+.val{position:absolute;top:0;line-height:24px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;padding-left:7px}
+.tk,.row .r{font-size:14px;font-variant-numeric:tabular-nums;text-align:right}
+.sc{display:none;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.more{background:var(--soft);border-bottom:1px solid var(--rule);padding:6px 16px 16px}
+.foot{font-size:14px;color:var(--mute);margin-top:12px;max-width:none}
+@media(max-width:1000px){.head,.row{grid-template-columns:1.8rem minmax(8rem,13rem) 3.6rem minmax(0,1fr) 4.2rem}.tk,.vr{display:none}}
+@media(max-width:600px){.head,.row{grid-template-columns:1.6rem minmax(0,1fr) 3.4rem}.track,.cost,.ps{display:none}.sc{display:block}}
+.comps{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:6px 26px;margin:12px 0 14px}
+.comp{display:grid;grid-template-columns:6rem minmax(0,1fr) 2.6rem;gap:8px;align-items:center;font-size:14px}
+.comp .t{height:6px;background:var(--rule);position:relative}
+.comp .t i{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{font-weight:500;color:var(--mute);font-size:13px;border-bottom-color:var(--ink)}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.hm{display:none}}
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);font-weight:600;font-size:15px;cursor:pointer;border-radius:0}
+.btn:hover{background:var(--ink);color:var(--bg)}
+.btn.sm{min-height:36px;padding:0 12px;font-size:14px}
+/* designs */
+.tabs{display:flex;gap:0;overflow-x:auto;scrollbar-width:none;margin:6px 0 18px;border-bottom:1px solid var(--ink)}
+.tabs button{flex:none;padding:10px 16px;min-height:44px;border:0;border-bottom:3px solid transparent;background:none;cursor:pointer;font-weight:600;color:var(--mute);margin-bottom:-1px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));gap:18px}
+.entry{position:relative;background:none;border:1px solid var(--rule);padding:0;text-align:left;cursor:pointer}
+.entry:hover{border-color:var(--ink)}
+.entry .im{position:relative;aspect-ratio:16/10;background:#fff;display:grid;place-items:center;border-bottom:1px solid var(--rule)}
+.entry .im img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.entry .im img.p3d{object-fit:cover}
+.entry .cap{padding:9px 11px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.entry .cap b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.entry .cap{padding:7px 8px;font-size:14px}}
+.b3{position:absolute;top:8px;right:8px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:700;padding:2px 7px}
+/* cost */
+.fig{position:relative;height:clamp(300px,42vw,440px);margin-top:10px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Archivo,system-ui,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;white-space:nowrap;transform:translate(-50%,-125%)}
+/* briefs */
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-left:1px solid var(--rule)}
+.card{border-right:1px solid var(--rule);padding:4px 18px 10px}
+.card h3{margin-bottom:6px}
+.card p{font-size:15px}
+@media(max-width:640px){.cards{grid-template-columns:minmax(0,1fr);border-left:0}.card{border-right:0;border-bottom:1px solid var(--rule);padding:12px 0}}
+@media(min-width:641px) and (max-width:900px){.card{padding:4px 12px 10px}.card h3{font-size:18px}}
+details{border-top:1px solid var(--rule);padding:6px 0}
+details:last-child{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:600;padding:8px 0;min-height:28px}
+.doc{font-size:15px;max-height:62vh;overflow:auto;padding:4px 2px 10px}
+.doc h4{margin:14px 0 6px}
+.doc ul,.doc ol{padding-left:20px;margin:0 0 10px}
+.doc table{font-size:13px;margin-bottom:10px}
+#method{background:var(--soft);border-top:1px solid var(--ink)}
+#method .sh{border-top:0;padding-top:0}
+/* trial sheet */
+dialog{border:1px solid var(--ink);padding:0;max-width:min(1160px,96vw);width:100%;max-height:94dvh;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+@media(max-width:700px){dialog{max-width:100vw;max-height:100dvh;height:100dvh;margin:0;border:0}}
+.dh{position:sticky;top:0;z-index:4;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 8px 8px 16px;background:var(--bg);border-bottom:1px solid var(--ink)}
+.dh h3{font-size:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet{padding:14px 16px 24px}
+.sline{font-size:15px;color:var(--mute);margin:0 0 6px}
+.imgs{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.imgs img{flex:none;width:min(420px,80%);scroll-snap-align:start;background:#fff;border:1px solid var(--rule)}
+.verdict{font-size:18px;margin:14px 0 6px;max-width:none}
+.verdict b{font-weight:700}
+.v-approved b{color:var(--good)}.v-rejected b{color:var(--bad)}
+.cmts{margin:0 0 10px;padding-left:20px;font-size:15px}
+.cmts li{margin:4px 0}
+.sev{font-size:13px;color:var(--mute)}
+.sev.life{color:var(--bad);font-weight:600}
+/* 3D stage */
+.stage{position:relative;height:min(64vh,58vw);min-height:300px;background:var(--sky);overflow:hidden;border-bottom:1px solid var(--rule);user-select:none;-webkit-user-select:none}
+@media(max-width:700px){.stage{height:58dvh}}
+.stage.max,.stage:fullscreen{height:100dvh;position:fixed;inset:0;z-index:20}
+.stage:fullscreen{position:relative}
+.stage>img{width:100%;height:100%;object-fit:contain;background:#fff}
+.stage>img.p3d{object-fit:cover;background:var(--sky)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+.gate{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:8px;background:linear-gradient(transparent 55%,rgba(0,0,0,.28))}
+.gate .btn{background:var(--ink);color:var(--bg);font-size:17px;min-height:52px;padding:0 22px;border-color:var(--ink)}
+.gate .btn:hover{background:var(--bg);color:var(--ink)}
+.gate span{color:#fff;font-size:14px;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.prog{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,80%);background:var(--bg);border:1px solid var(--ink);padding:12px 14px;font-size:14px}
+.prog i{display:block;height:4px;background:var(--rule);margin-top:8px;position:relative}
+.prog i b{position:absolute;inset:0 auto 0 0;background:var(--ink);width:0}
+.hud{position:absolute;inset:0;pointer-events:none}
+.hud>*{pointer-events:auto}
+.hb{min-height:44px;min-width:44px;padding:0 14px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);font-weight:600;font-size:14px;cursor:pointer}
+.hb[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tl{position:absolute;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;right:200px}
+.seg{display:flex}.seg .hb+.hb{border-left:0}
+.tr{position:absolute;right:10px;top:10px;display:flex;gap:6px}
+.cut{position:absolute;left:10px;right:64px;bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cut .hb{padding:0 10px;font-size:13px;min-width:44px}
+.cut label{display:flex;align-items:center;gap:8px;flex:1 1 160px;min-height:44px;background:var(--bg);border:1px solid var(--ink);padding:0 10px;font-size:13px;font-variant-numeric:tabular-nums}
+.cut input{flex:1;accent-color:var(--ink);min-height:30px}
+.north{position:absolute;right:10px;bottom:10px;width:44px;height:44px;pointer-events:none}
+.north svg{width:100%;height:100%;overflow:visible}
+.hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--ink);padding:7px 12px;font-size:13px;white-space:nowrap;max-width:calc(100% - 140px);overflow:hidden;text-overflow:ellipsis}
+.joy{position:absolute;left:16px;bottom:16px;width:132px;height:132px;border-radius:50%;border:2px solid var(--ink);background:color-mix(in srgb,var(--bg) 70%,transparent);touch-action:none}
+.joy b{position:absolute;left:50%;top:50%;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:var(--ink)}
+.coarse .hint{left:auto;right:64px;transform:none;bottom:16px;max-width:calc(100% - 230px);white-space:normal}
+.msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border:1px solid var(--ink);padding:12px 14px;font-size:14px;max-width:80%}
+.key{font-size:14px;color:var(--mute);margin:8px 0 0}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="top"><div class="wrap"><a class="mark" href="#">archbench</a>
+ <nav><a href="#board">Leaderboard</a><a href="#designs">Designs</a><a href="#cost">Cost</a><a href="#briefs">Briefs</a><a href="#method">Method</a></nav></div></header>
+
+<div class="wrap intro">
+ <h1>AI models design a house</h1>
+ <p class="lede">Each model gets a client's brief, a site survey and the local rules, and delivers the house as a 3D model with plans and sections. A deterministic grader reviews it as a building permit would.</p>
+ <p class="tally" id="tally" hidden></p>
+</div>
+
+<section id="board"><div class="wrap">
+ <div class="board" id="lb">
+  <div class="head"><span>#</span><span>Model</span><span class="r ps" title="Share of graded runs whose design passed the permit review">Passed</span><span class="track" style="background:none;border:0">Score, 0 to 100</span><span class="sc">Score</span><span class="tk" id="th0"></span><span class="tk" id="th1"></span><span class="tk" id="th2"></span><span class="r cost">$ / run</span><span class="r vr" title="Graded runs out of attempts; the rest were refusals or infrastructure failures">Graded</span></div>
+  <div id="rows"><p class="mute" style="padding:16px 8px">Loading results…</p></div>
+ </div>
+ <p class="foot" id="foot"></p>
+</div></section>
+
+<section id="designs"><div class="wrap">
+ <div class="sh"><h2>Designs</h2><p>Best score first. Open one to orbit it, cut it like a plan, or walk through it.</p></div>
+ <div class="tabs" id="tabs" role="tablist"></div>
+ <div class="grid" id="gallery"></div>
+</div></section>
+
+<section id="cost"><div class="wrap">
+ <div class="sh"><h2>Score against cost per run</h2><p>Mean API spend per trial at list prices, log scale. Labelled dots: nothing scores higher for less.</p></div>
+ <div class="fig" id="scatter"><svg id="sv" role="img" aria-label="Scatter plot of score against cost per run"></svg><div class="tip" id="tip" hidden></div></div>
+</div></section>
+
+<section id="briefs"><div class="wrap">
+ <div class="sh"><h2>The three briefs</h2><p>What every model was given, word for word.</p></div>
+ <div class="cards" id="taskcards"></div>
+</div></section>
+
+<section id="method"><div class="wrap">
+ <div class="sh"><h2>Method</h2></div>
+ <details><summary>How a design is scored</summary><div class="doc">
+  <p>The score is measured, not judged. A design must first pass a gate: a readable <code>design.json</code>, a 3D model with elements, and at least one floor plan. Then six modules measure it:</p>
+  <ul><li><b>Walk</b>: a walking simulation on the 3D model. Can a person get from the site access to every room through real door openings and real stairs? Stairs are measured step by step; every edge with a drop is checked for a guard.</li>
+  <li><b>Light</b>: ceiling height, roof cover, daylight factor under an overcast sky, sun hours, views and privacy, by ray tracing.</li>
+  <li><b>Structure</b>: floors and roofs are solved as plates with finite elements, under each site's own load combinations (Eurocode for France, SNI 1727 for Indonesia, ASCE 7 for Pennsylvania), and checked for bending, shear, punching and deflection. It also checks that every load reaches a foundation and that the soil can bear it.</li>
+  <li><b>Rules</b>: the local planning and building rules of each site, measured as each regulation defines them.</li>
+  <li><b>Program</b>: are the rooms the clients asked for there, and does their furniture fit; do the drawings, the model and the design's own claims agree.</li>
+  <li><b>Vehicle</b>: can the clients' car be driven in and out with its real turning circle.</li></ul>
+  <p>Then the design is reviewed the way a building permit is, and gets two results, as in Agents' Last Exam: a pass and a score.</p>
+  <ul><li><b>Pass</b>: each requirement of the local rules passes or fails on its worst element (the worst slab, step or room), with no partial credit. One failed life-safety item (structure, falls, stairs, escape, flooding), or more than three failed code items, and the permit is refused. A design passes when it is approved, with or without conditions.</li>
+  <li><b>Score, 0 to 100</b>: a weighted checklist. Life-safety items count for 40%, the other code items 20%, the client's brief 30% and the drawings 10%. A code item counts only when it is fully met; a brief or drawing item keeps its partial score, such as a room 10% smaller than asked.</li></ul>
+  <p>The leaderboard ranks by pass rate, then by score. A model's score is the mean over the three briefs of its mean per brief; ± is the standard deviation between repeated runs of the same brief, averaged over the briefs.</p>
+  <p>A check the grader could not settle, such as a car route search that ran out of time, is listed as not verified and counts neither way. If more than a fifth of the design's own claims (room areas, floor area, height, weight) disagree with the model, the score is capped at 50. A design missing its model or plans scores 0.</p>
+  <p>Style is the one place a language model judges: two judges from two providers rate four renders and the plans against the client's own words. Their rating is shown beside the score and is not part of it.</p>
+ </div></details>
+ <details><summary>Runs, refusals and costs</summary><div class="doc">
+  <p>Every model runs in the same harness: a native tool-use loop with only a shell and a file-writing tool, no network, two hours per trial, at its provider's default reasoning effort. Nothing asks the model to narrate its plan.</p>
+  <p>A provider refusal, or any infrastructure failure, does not count as zero. That trial is left out of the score and counted against the model's graded runs, and the same model and task are re-run up to twice. A model's score is the mean over the three briefs of its mean per brief. A row marked with an asterisk is missing a brief.</p>
+  <p>Each reply may use up to the model's output limit. A reply that spends all of it on hidden reasoning, with no tool call or text, ends the trial (<code>output_limit</code>), which is graded on whatever it delivered. If our own API account runs out of credit, the trial counts as an infrastructure failure, not a zero.</p>
+  <p>Cost is the API spend per trial at list prices (from LiteLLM's price table).</p>
+  <p id="status"></p>
+ </div></details>
+ <details><summary>The 3D viewer</summary><div class="doc">
+  <p>The viewer shows each model's <code>model.glb</code> as the grader reads it: every element typed as the grader types it (from <code>design.json</code>, or from its name), set on the site's surveyed terrain with its trees, neighbours, street and water. Walls are white card, slabs and roofs grey, stairs balsa, glass clear blue, doors brick red, site works sand.</p>
+  <p>Orbit: drag to turn, scroll or pinch to zoom, right-drag or two fingers to pan. The cut slider clips the model at any height; a level button cuts it 1.2 m above that floor, as a plan is cut.</p>
+  <p>Walk: a 1.75 m figure starts at the entrance (or the site access). W A S D or the arrow keys walk and turn, Shift runs, dragging turns, and on a touch screen the stick walks. The figure climbs steps up to 0.22 m, falls under gravity, stops at walls, glass, columns and guards, and passes through doors. Indoors the model is cut just above its head.</p>
+ </div></details>
+ <details id="calib-box" hidden><summary>Does the grader catch broken designs?</summary><div class="doc">
+  <p>For each brief we took one real submission and broke it on purpose in eight ways, then graded every copy. Each break should pull down the part of the score it touches (by at least 0.05) and the total. A tick means it did.</p>
+  <div class="scroll"><table id="calib"></table></div>
+ </div></details>
+ <details><summary>All trials</summary><div class="scroll"><table id="trials"></table></div></details>
+ <details><summary>The delivery contract (appended to every brief)</summary><div class="doc" id="contract"></div></details>
+</div></section>
+
+<dialog id="dlg" aria-labelledby="dtitle">
+ <div class="dh"><h3 id="dtitle"></h3><button class="btn sm" id="x">Close</button></div>
+ <div class="stage" id="stage">
+  <img id="poster" alt="">
+  <canvas id="cv" tabindex="0" hidden></canvas>
+  <div class="gate" id="gate" hidden><button class="btn" id="go">Explore in 3D</button><span id="gsize"></span></div>
+  <div class="prog" id="prog" hidden><span id="ptext">Loading the 3D viewer…</span><i><b id="pbar"></b></i></div>
+  <div class="msg" id="vmsg" hidden></div>
+  <div class="hud" id="hud" hidden>
+   <div class="tl">
+    <div class="seg" role="group" aria-label="View mode"><button class="hb" id="m-orbit" aria-pressed="true">Orbit</button><button class="hb" id="m-walk" aria-pressed="false">Walk</button></div>
+    <div class="seg" id="starts" role="group" aria-label="Walk from" hidden><button class="hb" id="s-entrance" aria-pressed="true">Entrance</button><button class="hb" id="s-access" aria-pressed="false">Site access</button></div>
+   </div>
+   <div class="tr"><button class="hb" id="reset">Reset</button><button class="hb" id="full">Full screen</button></div>
+   <div class="cut" id="cut"><button class="hb" id="c-all" aria-pressed="true">All</button><span id="lvls" style="display:contents"></span><label>Cut<input type="range" id="cutr" min="0" max="10" step="0.05" value="10" aria-label="Cut height"><span id="cutv">off</span></label></div>
+   <div class="hint" id="hint" hidden>W A S D or arrows to walk · drag to turn · Shift to run · Esc for orbit</div>
+   <div class="joy" id="joy" hidden aria-label="Walk stick"><b id="knob"></b></div>
+   <div class="north" aria-hidden="true"><svg viewBox="-22 -22 44 44"><g id="narrow"><circle r="17" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><path d="M0-14 6 8 0 3-6 8Z" fill="var(--ink)"/><text y="-17" text-anchor="middle" style="font:700 11px Archivo,sans-serif;fill:var(--ink);stroke:var(--bg);stroke-width:3px">N</text></g></svg></div>
+  </div>
+ </div>
+ <div class="sheet" id="sheet"></div>
+</dialog>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const f2 = x => typeof x !== 'number' ? '–' : x.toFixed(2);
+const pct = x => typeof x !== 'number' ? '–' : String(Math.round(x * 100));
+const money = x => x == null ? '–' : x < 0.1 ? '$' + x.toFixed(3) : x < 10 ? '$' + x.toFixed(2) : '$' + Math.round(x);
+const kb = b => b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' kB';
+const col = p => p === 'Anthropic' ? 'var(--ant)' : 'var(--oai)';
+const short = n => String(n || '').replace(/^claude-/, '').replace(/-2025\d{4}$/, '');
+const taskShort = k => { const w = String(k).split('-')[0]; return w.charAt(0).toUpperCase() + w.slice(1); };
+const CATS = ['life-safety', 'code', 'brief', 'drawings'];
+const CAT_W = {'life-safety': 40, code: 20, brief: 30, drawings: 10};
+const VERDICT = {approved: 'Approved', conditions: 'Approved with conditions', rejected: 'Rejected'};
+const SEV = {'life-safety': 0, code: 1, inconclusive: 2, brief: 3};
+let D, TASKS, curTask = null, GLB = null;
+
+function md(src) {
+  const lines = esc(src).split('\n'); let out = '', list = null, table = null, para = [];
+  const inline = s => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/`(.+?)`/g, '<code>$1</code>');
+  const flush = () => { if (para.length) out += '<p>' + inline(para.join(' ')) + '</p>'; para = [];
+    if (list) out += `</${list}>`; list = null; if (table) out += '</table></div>'; table = null; };
+  for (const ln of lines) {
+    let m;
+    if (!ln.trim()) { flush(); continue; }
+    if ((m = ln.match(/^(#{1,4})\s+(.*)/))) { flush(); out += `<h4>${inline(m[2])}</h4>`; continue; }
+    if (/^\s*\|/.test(ln)) {
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(ln)) continue;
+      const cells = ln.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+      if (!table) { flush(); table = 1; out += '<div class="scroll"><table><tr>' + cells.map(c => `<th>${c}</th>`).join('') + '</tr>'; }
+      else out += '<tr>' + cells.map(c => `<td>${c}</td>`).join('') + '</tr>';
+      continue;
+    }
+    if ((m = ln.match(/^\s*([-*]|\d+\.)\s+(.*)/))) {
+      const kind = /\d/.test(m[1]) ? 'ol' : 'ul';
+      if (para.length || table || (list && list !== kind)) flush();
+      if (!list) { list = kind; out += `<${kind}>`; }
+      out += `<li>${inline(m[2])}</li>`; continue;
+    }
+    if (list && /^\s{2,}/.test(ln)) { out = out.replace(/<\/li>$/, ' ' + inline(ln.trim()) + '</li>'); continue; }
+    if (list || table) flush();
+    para.push(ln.trim());
+  }
+  flush(); return out;
+}
+
+const catBars = get => `<div class="comps">${CATS.map(k => { const v = get(k); return `<div class="comp"><span title="${CAT_W[k]}% of the score">${k}</span><span class="t"><i style="width:${(typeof v === 'number' ? Math.max(0, Math.min(1, v)) : 0) * 100}%"></i></span><span class="n r">${pct(v)}</span></div>`; }).join('')}</div>`;
+const has3D = t => !!(GLB && GLB.trials && GLB.trials[t.id]);
+
+// ------------------------------------------------------------ leaderboard
+function board() {
+  TASKS.forEach((k, i) => { const h = $('#th' + i); if (h) { h.textContent = taskShort(k); h.title = D.tasks[k].title; } });
+  $('#rows').innerHTML = D.leaderboard.map((r, i) => {
+    const w = Math.max(0, Math.min(1, r.score || 0)) * 100;
+    const thinking = r.thinking ? `${r.thinking} thinking` : '';
+    const sub = [r.provider, r.effort && r.effort !== 'default' ? `${r.effort} effort` : '', thinking].filter(Boolean).join(' · ');
+    const lowValid = r.attempts && r.n_valid / r.attempts < 0.5;
+    return `<div class="row" role="button" tabindex="0" aria-expanded="false" data-i="${i}">
+      <span class="rk">${esc(r.rank)}</span>
+      <span class="who"><b>${esc(short(r.name))}${r.complete ? '' : ' *'}</b><span><i class="dot" style="background:${col(r.provider)}"></i>${esc(sub)}</span></span>
+      <span class="r ps" title="${esc(r.n_passed ?? 0)} of ${esc(r.n_valid ?? 0)} graded runs passed">${typeof r.pass_rate === 'number' ? pct(r.pass_rate) + '%' : '–'}</span>
+      <span class="track"><i class="bar" style="width:${w}%;background:${col(r.provider)}"></i><span class="val" style="left:${Math.min(w, 86)}%">${pct(r.score)}${typeof r.sd === 'number' ? ` <span class="pm">±${pct(r.sd)}</span>` : ''}</span></span>
+      <span class="sc">${pct(r.score)}</span>
+      ${TASKS.map(t => `<span class="tk">${pct(r.per_task?.[t])}</span>`).join('')}
+      <span class="r cost">${money(r.cost_per_trial)}</span>
+      <span class="r vr ${lowValid ? 'bad' : ''}">${esc(r.n_valid ?? '–')}/${esc(r.attempts ?? '–')}</span></div><div class="more" id="more-${i}" hidden></div>`;
+  }).join('');
+  document.querySelectorAll('.row').forEach(el => {
+    const go = () => toggle(+el.dataset.i, el);
+    el.addEventListener('click', go);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+  const notes = ['Ranked by pass rate, then score. ± is the spread between repeated runs of the same brief.'];
+  if (D.leaderboard.some(r => !r.complete)) notes.push('* Missing a brief: scored on the briefs it finished.');
+  notes.push('Graded: runs that reached the grader out of attempts; refusals and infrastructure failures are left out, not scored zero.');
+  if (status()) notes.push('Provisional, see Method.');
+  $('#foot').textContent = notes.join(' ');
+}
+
+function status() {
+  const n = D.trials.length;
+  const notes = D.notice ? [D.notice] : [];
+  const prov = D.trials.filter(t => !t.infra && t.score_source !== 'regrade').length;
+  const credit = D.trials.filter(t => t.infra === 'api_credit').length;
+  if (prov) notes.push(`${prov} of ${n} trials still carry the in-run gate check instead of the full offline grade.`);
+  if (credit) notes.push(`${credit} trials stopped when our API balance ran out; they are left out of the scores and will be re-run.`);
+  return notes.length ? `Provisional. ${notes.join(' ')} Generated ${D.generated}.` : '';
+}
+
+function toggle(i, el) {
+  const box = $('#more-' + i), r = D.leaderboard[i];
+  const on = box.hidden;
+  box.hidden = !on; el.setAttribute('aria-expanded', String(on));
+  if (!on) return;
+  const ts = D.trials.filter(t => t.model === r.model).sort((a, b) => a.task.localeCompare(b.task));
+  const rv = ts.some(t => t.review?.verdict);
+  const extra = typeof r.rejected === 'number' ? `<p class="sline">Permit review: ${esc(r.n_passed ?? 0)} of ${esc(r.n_valid ?? 0)} passed (${esc(r.approved ?? 0)} approved, ${esc(r.conditions ?? 0)} with conditions), ${esc(r.rejected)} rejected.</p>` : '';
+  box.innerHTML = catBars(k => r.categories?.[k]) + extra + `<div class="scroll"><table><tr><th>Brief</th><th class="r">Score</th>${rv ? '<th>Permit</th>' : ''}<th class="hm">Stop</th><th class="r hm">Turns</th><th class="r">Cost</th><th class="r hm">Min</th><th></th></tr>
+    ${ts.map(t => `<tr><td title="${esc(D.tasks[t.task]?.title || t.task)}">${esc(taskShort(t.task))}</td><td class="r">${t.infra ? `<span class="bad">${esc(String(t.infra).replace('provider_refusal', 'refused'))}</span>` : pct(t.score)}</td>${rv ? `<td>${esc(VERDICT[t.review?.verdict] || '')}</td>` : ''}<td class="hm">${esc(t.stop_reason || '')}</td><td class="r hm">${esc(t.turns ?? '–')}</td><td class="r">${money(t.cost_usd)}</td><td class="r hm">${t.duration_s ? Math.round(t.duration_s / 60) : '–'}</td><td>${t.renders?.length || has3D(t) ? `<button class="btn sm" data-t="${esc(t.id)}">Open${has3D(t) ? ' in 3D' : ''}</button>` : ''}</td></tr>`).join('')}</table></div>`;
+  box.querySelectorAll('button[data-t]').forEach(b => b.addEventListener('click', () => sheet(b.dataset.t)));
+}
+
+// ------------------------------------------------------------ cost scatter
+function frontier(rows) {
+  const pts = rows.filter(r => r.score != null && r.cost_per_trial).sort((a, b) => a.cost_per_trial - b.cost_per_trial);
+  const out = new Set(); let best = -1;
+  for (const r of pts) if (r.score > best) { out.add(r.model); best = r.score; }
+  return out;
+}
+const sv = $('#sv');
+function scatter() {
+  const rows = D.leaderboard.filter(r => r.score != null && r.cost_per_trial);
+  const W = sv.clientWidth, H = sv.clientHeight, m = {l: 44, r: 20, t: 14, b: 40};
+  if (!rows.length) { sv.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">No priced results yet</text>`; return; }
+  const lx = rows.map(r => Math.log10(r.cost_per_trial));
+  let x0 = Math.floor(Math.min(...lx)), x1 = Math.ceil(Math.max(...lx)); if (x1 === x0) x1++;
+  const X = v => m.l + (Math.log10(v) - x0) / (x1 - x0) * (W - m.l - m.r), Y = s => m.t + (1 - s) * (H - m.t - m.b);
+  const fr = frontier(rows);
+  let g = '';
+  for (let s = 0; s <= 1.001; s += 0.25) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(s)}" y2="${Y(s)}" stroke="var(--rule)"/><text x="${m.l - 8}" y="${Y(s) + 4}" text-anchor="end">${Math.round(s * 100)}</text>`;
+  for (let e = x0; e <= x1; e++) { if (W < 520 && (e - x0) % 2) continue; const v = 10 ** e; g += `<line x1="${X(v)}" x2="${X(v)}" y1="${m.t}" y2="${H - m.b}" stroke="var(--rule)"/><text x="${X(v)}" y="${H - m.b + 18}" text-anchor="middle">${money(v)}</text>`; }
+  g += `<text x="${W - m.r}" y="${H - 6}" text-anchor="end">cost per run, log scale</text>`;
+  const fpts = rows.filter(r => fr.has(r.model)).sort((a, b) => a.cost_per_trial - b.cost_per_trial);
+  if (fpts.length > 1) g += `<polyline fill="none" stroke="var(--ink)" stroke-dasharray="3 4" points="${fpts.map(r => X(r.cost_per_trial) + ',' + Y(r.score)).join(' ')}"/>`;
+  g += rows.map((r, i) => `<circle cx="${X(r.cost_per_trial)}" cy="${Y(r.score)}" r="${fr.has(r.model) ? 7 : 5.5}" fill="${col(r.provider)}" stroke="var(--bg)" stroke-width="2" data-i="${i}"/>`).join('');
+  g += fpts.map(r => `<text x="${X(r.cost_per_trial) + 10}" y="${Y(r.score) - 8}" style="fill:var(--ink)">${esc(short(r.name))}</text>`).join('');
+  sv.innerHTML = g;
+  const tip = $('#tip');
+  sv.querySelectorAll('circle').forEach(c => {
+    c.addEventListener('mouseenter', () => { const r = rows[+c.dataset.i]; tip.hidden = false; tip.textContent = `${short(r.name)}: ${pct(r.score)} at ${money(r.cost_per_trial)} per run`; tip.style.left = c.getAttribute('cx') + 'px'; tip.style.top = c.getAttribute('cy') + 'px'; });
+    c.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+}
+const scatterRO = new ResizeObserver(() => { if (D) scatter(); });
+
+// ------------------------------------------------------------ briefs, method tables
+function briefs() {
+  $('#taskcards').innerHTML = TASKS.map(k => {
+    const t = D.tasks[k];
+    const first = (t.brief.split('\n').find(l => l.trim() && !l.startsWith('#') && !l.startsWith('*')) || '').slice(0, 240);
+    return `<div class="card"><h3>${esc(t.title)}</h3><p>${esc(first)}${first.length >= 240 ? '…' : ''}</p>
+      <details><summary>Client's letter</summary><div class="doc">${md(t.brief)}</div></details>
+      <details><summary>Site survey</summary><div class="doc">${md(t.site_report)}</div></details>
+      <details><summary>Local rules</summary><div class="doc">${md(t.regulations)}</div></details></div>`;
+  }).join('');
+  $('#contract').innerHTML = md(D.contract || '');
+}
+
+function trialsTable() {
+  const rows = [...D.trials].sort((a, b) => a.model.localeCompare(b.model) || a.task.localeCompare(b.task));
+  $('#trials').innerHTML = '<tr><th>Model</th><th>Brief</th><th>Permit</th><th class="r">Score</th><th>Stop</th><th class="r">Cost</th><th class="r">Min</th><th>Job</th></tr>' +
+    rows.map(t => `<tr><td>${esc(short(t.name))}</td><td>${esc(taskShort(t.task))}</td><td>${esc(VERDICT[t.review?.verdict] || '')}</td><td class="r">${t.infra ? `<span class="bad">${esc(t.infra)}</span>` : pct(t.score)}</td><td>${esc(t.stop_reason || '')}</td><td class="r">${money(t.cost_usd)}</td><td class="r">${t.duration_s ? Math.round(t.duration_s / 60) : '–'}</td><td>${esc(t.job)}</td></tr>`).join('');
+}
+
+function calibration() {
+  const C = D.calibration; if (!C || !Object.keys(C).length) return;
+  const ts = TASKS.filter(t => C[t]);
+  const names = [...new Set(ts.flatMap(t => Object.keys(C[t].variants || {})))];
+  const head = '<tr><th>Break</th><th>Should lower</th>' + ts.map(t => `<th class="r">${esc(taskShort(t))}</th>`).join('') + '</tr>';
+  const labels = [...new Set(ts.map(t => short(C[t].base?.label || '')))].filter(Boolean);
+  const base = `<tr><td><b>Unbroken</b></td><td class="mute">${esc(labels.join(' · '))}</td>` + ts.map(t => `<td class="r"><b>${pct(C[t].base?.score)}</b></td>`).join('') + '</tr>';
+  const rows = names.map(n => {
+    const v0 = ts.map(t => C[t].variants?.[n]).find(Boolean) || {};
+    return `<tr><td>${esc(v0.breaks || n)}</td><td>${esc((v0.expect_drop || []).join(', '))}</td>` + ts.map(t => {
+      const v = C[t].variants?.[n]; if (!v) return '<td class="r mute">–</td>';
+      return `<td class="r">${pct(v.score)} ${v.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'}</td>`;
+    }).join('') + '</tr>';
+  }).join('');
+  const tot = '<tr><td><b>Caught</b></td><td></td>' + ts.map(t => `<td class="r"><b>${esc(C[t].passed)}/${esc(C[t].total)}</b></td>`).join('') + '</tr>';
+  $('#calib').innerHTML = head + base + rows + tot;
+  $('#calib-box').hidden = false;
+}
+
+// ------------------------------------------------------------ renders and gallery
+// Renders come packed per brief (data/img-<task>.json); without a pack, the loose files are used.
+const IMG = {};
+const loadImgs = task => IMG[task] ??= fetch(`data/img-${encodeURIComponent(task)}.json`)
+  .then(r => r.ok ? r.json() : {}).catch(() => ({})).then(p => (IMG[task] = p));
+const img = (t, f) => (IMG[t.task] && !(IMG[t.task] instanceof Promise) && IMG[t.task][`${t.id}/${f}`]) ||
+  `data/${encodeURIComponent(t.task)}/${encodeURIComponent(t.model.replace('/', '__'))}/${encodeURIComponent(t.id)}/${encodeURIComponent(f)}`;
+// the poster is a still of the 3D viewer's opening view (view-3d.png, web2/posters.py), so the picture matches
+// what "Explore in 3D" opens; without one, the first of the style judges' renders
+const POSTER3D = 'view-3d.png';
+const poster = t => (t.renders || []).includes(POSTER3D) ? POSTER3D
+  : (t.renders || []).find(f => f.startsWith('view-')) || (t.renders || [])[0];
+const judged = t => (t.renders || []).filter(f => f !== POSTER3D);
+
+async function gallery() {
+  $('#tabs').innerHTML = TASKS.map(k => `<button role="tab" aria-selected="${k === curTask}" data-k="${esc(k)}">${esc(D.tasks[k].title)}</button>`).join('');
+  $('#tabs').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { curTask = b.dataset.k; gallery(); }));
+  await loadImgs(curTask);
+  const ts = D.trials.filter(t => t.task === curTask && !t.infra && (t.renders?.length || has3D(t))).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  $('#gallery').innerHTML = ts.map(t => {
+    const pic = poster(t);
+    return `<button class="entry" data-t="${esc(t.id)}"><div class="im">${pic ? `<img loading="lazy"${pic === POSTER3D ? ' class="p3d"' : ''} alt="Render of ${esc(short(t.name))}'s design" src="${esc(img(t, pic))}">` : '<span class="mute">no render</span>'}</div>
+      <div class="cap"><b><i class="dot" style="background:${col(t.provider)}"></i>${esc(short(t.name))}</b><span class="n">${pct(t.score)}</span></div>${has3D(t) ? '<span class="b3">3D</span>' : ''}</button>`;
+  }).join('') || '<p class="mute">No finished designs for this brief yet.</p>';
+  $('#gallery').querySelectorAll('.entry').forEach(b => b.addEventListener('click', () => sheet(b.dataset.t)));
+}
+
+// ------------------------------------------------------------ trial sheet
+function reviewHtml(rv) {
+  if (!rv || typeof rv !== 'object' || !rv.verdict) return '';
+  const cs = (Array.isArray(rv.comments) ? rv.comments : []).filter(c => c && typeof c === 'object')
+    .sort((a, b) => (SEV[a.severity] ?? 3) - (SEV[b.severity] ?? 3));
+  const li = c => `<li><span class="sev ${c.severity === 'life-safety' ? 'life' : ''}">${esc(c.severity || '')}</span> ${c.clause ? `<b>${esc(c.clause)}</b> ` : ''}${esc(c.text || '')}${c.group ? ` <span class="mute">(${esc(c.group)})</span>` : ''}</li>`;
+  const n = c => cs.filter(x => x.severity === c).length, SHOW = 6;
+  const counts = ['life-safety', 'code'].filter(k => n(k)).map(k => `${n(k)} ${k}`).join(', ');
+  return `<p class="verdict v-${esc(rv.verdict)}">Building control: <b>${esc(VERDICT[rv.verdict] || rv.verdict)}</b>${counts ? ` <span class="mute">(${esc(counts)} failed)</span>` : ''}</p>` +
+    (cs.length ? `<ul class="cmts">${cs.slice(0, SHOW).map(li).join('')}</ul>` +
+      (cs.length > SHOW ? `<details class="more-cmts"><summary>All ${cs.length} comments</summary><ul class="cmts">${cs.slice(SHOW).map(li).join('')}</ul></details>` : '') : '');
+}
+
+let CUR = null, AUTO3D = false;
+async function sheet(id) {
+  const t = D.trials.find(x => x.id === id); if (!t) return;
+  CUR = t;
+  await loadImgs(t.task);
+  if (CUR !== t) return;
+  $('#dtitle').textContent = `${short(t.name)} · ${D.tasks[t.task]?.title || t.task}`;
+  const lost = (t.checks || []).filter(c => typeof c.score === 'number').sort((a, b) => a.score - b.score).slice(0, 10);
+  const notes = Object.entries(t.style?.notes || {}).filter(([, v]) => v);
+  const ix = GLB?.trials?.[t.id];
+  $('#sheet').innerHTML = `<p class="sline">Score <b class="n" style="color:var(--ink)">${pct(t.score)}</b> / 100${typeof t.style?.score === 'number' ? ` · style ${pct(t.style.score)} <span class="mute">(LLM judges, not scored)</span>` : ''} · ${esc(t.stop_reason || '')} after ${esc(t.turns ?? '–')} turns · ${money(t.cost_usd)}${t.duration_s ? ' · ' + Math.round(t.duration_s / 60) + ' min' : ''}</p>
+    ${ix ? '<p class="key">White card walls, grey slabs and roofs, balsa stairs, blue glass, red doors (the walker passes through them).</p>' : ''}
+    ${reviewHtml(t.review)}
+    ${catBars(k => t.review?.categories?.[k])}
+    ${judged(t).length ? `<h4>What the style judges saw</h4><p class="key">Drawn by the grader for the two style judges: coloured by material, without the surroundings, so they look unlike the 3D view.</p><div class="imgs">${judged(t).map(f => `<img loading="lazy" alt="${esc(f)}" src="${esc(img(t, f))}">`).join('')}</div>` : ''}
+    ${lost.length ? `<h4>Where it lost most</h4><div class="scroll"><table class="stack"><thead><tr><th>Check</th><th class="r">Score</th><th>Detail</th></tr></thead><tbody>${lost.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${pct(c.score)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${notes.length ? `<h4>Style judges</h4>${notes.map(([j, v]) => `<p><b>${esc(j.split('/')[1] || j)}</b>: ${esc(v)}</p>`).join('')}` : ''}`;
+  const pic = poster(t);
+  $('#poster').hidden = !pic; $('#poster').classList.toggle('p3d', pic === POSTER3D);
+  if (pic) { $('#poster').src = img(t, pic); $('#poster').alt = `Render of ${short(t.name)}'s design`; }
+  $('#stage').hidden = !pic && !ix;
+  V.reset();
+  $('#gate').hidden = !ix;
+  if (ix) $('#gsize').textContent = `Orbit, cut or walk through it · ${kb(ix.bytes + (GLB.sites?.[t.task]?.bytes || 0))}`;
+  const dlg = $('#dlg');
+  if (!dlg.open) dlg.showModal();
+  $('#sheet').scrollTop = 0; dlg.scrollTop = 0;
+  if (ix && AUTO3D) V.open(t);
+}
+
+// ------------------------------------------------------------ 3D viewer
+const V = (() => {
+  const CDN = 'https://cdn.jsdelivr.net/npm/three@0.147.0/';
+  const PAL = {wall: 0xf3f1ec, slab: 0xc9c5bd, roof: 0x8f8b85, column: 0xe6e2db, beam: 0xc4beb4, stair: 0xc79a62, ramp: 0xcdb48e,
+    guard: 0x55524d, glazing: 0x8fbad3, door: 0xc0512b, foundation: 0x8a857d, site: 0xd4c9b0, fixture: 0xb7c4b0, other: 0xd4cfc6,
+    terrain: 0xbdb393, water: 0x6f9fbc, trunk: 0x6b5440, crown: 0x9db083, neighbour: 0xdcd9d1, street: 0x9c9a95, feature: 0xa99f8e, boundary: 0xc0512b};
+  const NO_EDGE = new Set(['terrain', 'water', 'crown', 'boundary', 'street']);
+  // collision flags per element type: 1 knee ray, 2 chest ray, 4 floor (down ray), 8 head (up ray), 16 camera
+  const FL = {wall: 31, column: 31, beam: 31, glazing: 27, guard: 27, fixture: 31, other: 31, roof: 31, neighbour: 31, feature: 31,
+    trunk: 27, slab: 30, stair: 30, ramp: 30, site: 28, foundation: 28, terrain: 20, street: 20, door: 0, crown: 0, water: 0, boundary: 0};
+  const R = 0.25, STEP = 0.22, KNEE = 0.45, CHEST = 1.25;
+  let T, rr, scene, cam, ctl, clip, mats, solid, edgeMat, fig, clock, siteObj = null, bld = null, grid = null, box = null;
+  let cur = null, mode = 'orbit', loading = 0, cutOrbit = Infinity, cutNow = Infinity, top = 10;
+  let P = null, yaw = 0, pitch = 0, indoor = false, indoorT = 0, startAt = 'entrance', phase = 0;
+  const keys = {}, joy = {x: 0, y: 0, id: null}, drag = {id: null, x: 0, y: 0};
+  let threeP = null, FWD = null, look = null;
+  const SITES = {}, BUF = {};
+
+  const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = () => no(new Error('could not load ' + src.split('/').pop())); document.head.append(s); });
+  const loadThree = () => threeP ??= loadScript(CDN + 'build/three.min.js')
+    .then(() => Promise.all(['examples/js/controls/OrbitControls.js', 'examples/js/loaders/GLTFLoader.js'].map(p => loadScript(CDN + p))))
+    .catch(e => { threeP = null; throw e; });
+
+  function getBuf(url, expected, onp) {
+    return BUF[url] ??= (async () => {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`HTTP ${r.status} for ${url.split('/').pop()}`);
+      const total = +r.headers.get('content-length') || expected || 0;
+      if (!r.body || !r.body.getReader) { const b = await r.arrayBuffer(); onp(b.byteLength, total); return b; }
+      const rd = r.body.getReader(), parts = []; let got = 0;
+      for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(got, total); }
+      const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+      return out.buffer;
+    })().catch(e => { delete BUF[url]; throw e; });
+  }
+
+  const extra = (o, k) => { for (let p = o; p; p = p.parent) if (p.userData && p.userData[k] !== undefined) return p.userData[k]; };
+  const typeOf = o => extra(o, 'type') || 'other';
+  const color = () => { const p = document.createElement('i'); p.style.color = 'var(--sky)'; $('#stage').append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+  function sky() {
+    if (!scene) return;
+    const c = new T.Color(color()); scene.background = c; scene.fog.color = c;
+  }
+
+  function init() {
+    T = THREE;
+    const cv = $('#cv');
+    rr = new T.WebGLRenderer({canvas: cv, antialias: true});
+    rr.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    scene = new T.Scene();
+    scene.fog = new T.Fog(0xffffff, 200, 900);
+    cam = new T.PerspectiveCamera(45, 1, 0.1, 4000);
+    scene.add(new T.HemisphereLight(0xffffff, 0x8f8572, 0.62));
+    const sun = new T.DirectionalLight(0xffffff, 0.6); sun.position.set(0.55, 1, 0.75); scene.add(sun);
+    const fill = new T.DirectionalLight(0xffffff, 0.22); fill.position.set(-0.7, 0.4, -0.6); scene.add(fill);
+    ctl = new T.OrbitControls(cam, cv);
+    ctl.enableDamping = true; ctl.dampingFactor = 0.09; ctl.screenSpacePanning = true; ctl.maxPolarAngle = Math.PI * 0.495;
+    clip = new T.Plane(new T.Vector3(0, -1, 0), 1e6);
+    rr.clippingPlanes = [clip];
+    mats = {};
+    for (const [k, c] of Object.entries(PAL)) {
+      if (k === 'boundary') { mats[k] = new T.LineDashedMaterial({color: c, dashSize: 0.8, gapSize: 0.5}); continue; }
+      const glass = k === 'glazing', water = k === 'water', crown = k === 'crown';
+      mats[k] = new T.MeshStandardMaterial({color: c, roughness: glass || water ? 0.3 : 0.95, metalness: 0, flatShading: true, side: T.DoubleSide,
+        transparent: glass || water || crown, opacity: glass ? 0.38 : water ? 0.72 : crown ? 0.55 : 1, depthWrite: !(glass || water || crown),
+        polygonOffset: k === 'terrain', polygonOffsetFactor: 1, polygonOffsetUnits: 2});
+    }
+    // closed solids: faces seen from inside (where the cut opens them) are drawn as solid poche, as on a plan
+    solid = {};
+    for (const [k, m] of Object.entries(mats)) {
+      if (!m.isMeshStandardMaterial || m.transparent) continue;
+      const c = m.clone();
+      c.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n\tif (!gl_FrontFacing) gl_FragColor = vec4(0.13, 0.125, 0.12, 1.0);'); };
+      c.customProgramCacheKey = () => 'poche';
+      solid[k] = c;
+    }
+    edgeMat = new T.LineBasicMaterial({color: 0x2a2825, transparent: true, opacity: 0.42});
+    fig = figure();
+    clock = new T.Clock(); FWD = new T.Vector3(); look = new T.Vector3();
+    new ResizeObserver(size).observe($('#stage'));
+    new MutationObserver(sky).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sky);
+    sky(); size();
+    bind();
+  }
+
+  function size() {
+    if (!rr) return;
+    const el = $('#stage'), w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h) return;
+    rr.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+  }
+
+  function dress(root) {
+    const list = [];
+    root.traverse(o => { if (o.isMesh || o.isLine) list.push(o); });
+    for (const o of list) {
+      const t = typeOf(o);
+      o.userData.t = t;
+      if (o.isLine) { if (o.geometry.index) o.geometry = o.geometry.toNonIndexed(); o.material = mats.boundary; o.computeLineDistances(); continue; }
+      o.material = (extra(o, 'closed') ? solid : mats)[t] || mats.other;
+      if (t === 'glazing' || t === 'water' || t === 'crown') o.renderOrder = 2;
+      if (!NO_EDGE.has(t)) { const e = new T.LineSegments(new T.EdgesGeometry(o.geometry, 28), edgeMat); e.raycast = () => {}; o.add(e); }
+    }
+    return root;
+  }
+
+  // models are served as a JSON string of base64 bytes (the host serves no .glb); plain .glb also works locally
+  const unpack = buf => {
+    const u = new Uint8Array(buf);
+    if (u[0] !== 0x22) return buf;
+    const bin = atob(JSON.parse(new TextDecoder().decode(u))), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  };
+  const parse = buf => new Promise((ok, no) => new T.GLTFLoader().parse(unpack(buf), '', g => ok(g.scene), no));
+  function dispose(root) { root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+
+  function progress(text, frac) {
+    $('#prog').hidden = false; $('#ptext').textContent = text; $('#pbar').style.width = Math.round(100 * Math.max(0, Math.min(1, frac))) + '%';
+  }
+  function fail(e) {
+    $('#prog').hidden = true; $('#cv').hidden = true; $('#hud').hidden = true; $('#poster').hidden = false;
+    const m = $('#vmsg'); m.hidden = false; m.textContent = `The 3D view could not open: ${e && e.message ? e.message : e}`;
+  }
+
+  async function open(t) {
+    const ix = GLB?.trials?.[t.id]; if (!ix) return;
+    const sx = GLB.sites?.[t.task];
+    const tok = ++loading;
+    AUTO3D = true;
+    $('#gate').hidden = true; $('#vmsg').hidden = true;
+    try {
+      progress('Loading the 3D viewer…', 0.02);
+      await loadThree();
+      if (tok !== loading) return;
+      if (!rr) init();
+      const need = ix.bytes + (sx && !SITES[t.task] ? sx.bytes : 0);
+      const got = {a: 0, b: 0};
+      const onp = k => (n, tot) => { got[k] = n; progress(`Loading the model · ${kb(got.a + got.b)} of ${kb(need)}`, (got.a + got.b) / need); };
+      const [bb, site] = await Promise.all([getBuf('data/glb/' + encodeURIComponent(ix.file), ix.bytes, onp('a')),
+        sx ? (SITES[t.task] ??= getBuf('data/glb/' + encodeURIComponent(sx.file), sx.bytes, onp('b')).then(parse).then(dress)
+          .catch(e => { delete SITES[t.task]; throw e; })) : null]);
+      if (tok !== loading) return;
+      const b = dress(await parse(bb));
+      if (tok !== loading) { dispose(b); return; }
+      if (bld) { scene.remove(bld); dispose(bld); }
+      if (siteObj && siteObj !== site) scene.remove(siteObj);
+      bld = b; siteObj = site; cur = {t, ix};
+      scene.add(bld); if (siteObj) scene.add(siteObj);
+      grid = null; P = null;
+      scene.remove(fig);
+      frame0();
+      $('#prog').hidden = true; $('#poster').hidden = true; $('#cv').hidden = false; $('#hud').hidden = false;
+      $('#s-entrance').hidden = !ix.start?.entrance;
+      startAt = ix.start?.entrance ? 'entrance' : 'access';
+      press('#s-entrance', startAt === 'entrance'); press('#s-access', startAt === 'access');
+      $('#s-access').hidden = !ix.start?.access;
+      setMode('orbit');
+      size();
+      rr.setAnimationLoop(tick);
+    } catch (e) { if (tok === loading) fail(e); }
+  }
+
+  function frame0() {
+    box = new T.Box3();
+    bld.traverse(o => { if (o.isMesh && o.userData.t !== 'site') box.expandByObject(o); });
+    if (box.isEmpty()) box.setFromObject(bld);
+    top = box.max.y + 0.5;
+    const lv = (cur.ix.levels || []).slice(0, 8);
+    $('#lvls').innerHTML = lv.map((l, i) => `<button class="hb" data-i="${i}" aria-pressed="false" title="${esc(l.name)}: cut 1.2 m above this floor">${esc(String(l.id).slice(0, 8))}</button>`).join('');
+    $('#lvls').querySelectorAll('button').forEach(bt => bt.addEventListener('click', () => setCut(lv[+bt.dataset.i].y + 1.2, bt)));
+    const r = $('#cutr'); r.min = (box.min.y - 0.5).toFixed(2); r.max = top.toFixed(2); r.value = r.max;
+    setCut(Infinity, $('#c-all'));
+    view();
+  }
+
+  function view() {
+    const c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3());
+    const d = Math.max(s.x, s.z, s.y * 1.6) * 1.15 + 6;
+    cam.near = Math.max(0.05, d / 400); cam.far = d * 40 + 600; cam.updateProjectionMatrix();
+    scene.fog.near = d * 2.2; scene.fog.far = d * 9 + 300;
+    cam.position.copy(c).add(new T.Vector3(0.45, 0.62, 1).normalize().multiplyScalar(d));
+    ctl.target.copy(c); ctl.update();
+  }
+
+  function setCut(y, btn) {
+    cutOrbit = y;
+    const r = $('#cutr');
+    if (Number.isFinite(y)) r.value = Math.min(+r.max, Math.max(+r.min, y));
+    else r.value = r.max;
+    $('#cutv').textContent = Number.isFinite(y) ? (y >= 0 ? '+' : '') + y.toFixed(2) + ' m' : 'off';
+    document.querySelectorAll('#cut .hb').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  }
+
+  const press = (s, on) => $(s).setAttribute('aria-pressed', String(on));
+  const coarse = () => matchMedia('(pointer: coarse)').matches;
+
+  function setMode(m) {
+    if (!cur) return;
+    mode = m;
+    press('#m-orbit', m === 'orbit'); press('#m-walk', m === 'walk');
+    const walk = m === 'walk';
+    $('#cut').hidden = walk; $('#starts').hidden = !walk || !(cur.ix.start?.entrance && cur.ix.start?.access);
+    $('#hint').hidden = !walk; $('#joy').hidden = !walk || !coarse();
+    $('#stage').classList.toggle('coarse', coarse());
+    $('#hint').textContent = coarse() ? 'Stick to walk · drag the view to turn' : 'W A S D or arrows to walk · drag to turn · Shift to run · Esc for orbit';
+    ctl.enabled = !walk;
+    for (const k in keys) keys[k] = false;
+    if (walk) {
+      if (!grid) grid = buildGrid();
+      if (!P) spawn();
+      scene.add(fig);
+      cam.near = 0.05; cam.updateProjectionMatrix();
+      indoor = isIndoor(); indoorT = 0; cutNow = indoor ? P.feet + 2.3 : top + 50;
+      placeCam(1);
+      $('#cv').focus({preventScroll: true});
+    } else if (P) {
+      ctl.target.set(P.x, P.feet + 1, P.z); cam.near = 0.1; cam.updateProjectionMatrix(); ctl.update();
+    }
+  }
+
+  // ---------------- collision grid: triangles bucketed on a 2D (x, z) grid
+  function buildGrid() {
+    const list = [];
+    for (const root of [bld, siteObj]) if (root) root.traverse(o => { if (o.isMesh && FL[o.userData.t] !== 0) list.push(o); });
+    let n = 0;
+    for (const o of list) { const g = o.geometry; n += Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3); }
+    const Tr = new Float32Array(n * 9), F = new Uint8Array(n), v = new T.Vector3();
+    let k = 0;
+    for (const o of list) {
+      o.updateWorldMatrix(true, false);
+      const g = o.geometry, p = g.attributes.position, ix = g.index, cnt = ix ? ix.count : p.count, M = o.matrixWorld, fl = FL[o.userData.t] ?? 31;
+      for (let i = 0; i + 2 < cnt; i += 3) {
+        for (let j = 0; j < 3; j++) { v.fromBufferAttribute(p, ix ? ix.getX(i + j) : i + j).applyMatrix4(M); Tr[k * 9 + j * 3] = v.x; Tr[k * 9 + j * 3 + 1] = v.y; Tr[k * 9 + j * 3 + 2] = v.z; }
+        F[k++] = fl;
+      }
+    }
+    const bb = new T.Box3().setFromObject(siteObj || bld); bb.union(box); bb.expandByScalar(2);
+    let c = 1; const W = bb.max.x - bb.min.x, H = bb.max.z - bb.min.z;
+    while ((W / c + 1) * (H / c + 1) > 6e5) c *= 1.5;
+    const G = {T: Tr, F, n: k, x0: bb.min.x, z0: bb.min.z, c, nx: Math.ceil(W / c) + 1, nz: Math.ceil(H / c) + 1, S: new Uint32Array(k), s: 0};
+    const span = t => {
+      const o = t * 9, xs = [Tr[o], Tr[o + 3], Tr[o + 6]], zs = [Tr[o + 2], Tr[o + 5], Tr[o + 8]];
+      const i0 = Math.max(0, Math.floor((Math.min(...xs) - G.x0) / c)), i1 = Math.min(G.nx - 1, Math.floor((Math.max(...xs) - G.x0) / c));
+      const j0 = Math.max(0, Math.floor((Math.min(...zs) - G.z0) / c)), j1 = Math.min(G.nz - 1, Math.floor((Math.max(...zs) - G.z0) / c));
+      return i0 > i1 || j0 > j1 ? null : [i0, i1, j0, j1];
+    };
+    const start = new Int32Array(G.nx * G.nz + 1);
+    for (let t = 0; t < k; t++) { const s = span(t); if (!s) continue; for (let j = s[2]; j <= s[3]; j++) for (let i = s[0]; i <= s[1]; i++) start[j * G.nx + i + 1]++; }
+    for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
+    const fillp = start.slice(0, -1), items = new Int32Array(start[start.length - 1]);
+    for (let t = 0; t < k; t++) { const s = span(t); if (!s) continue; for (let j = s[2]; j <= s[3]; j++) for (let i = s[0]; i <= s[1]; i++) items[fillp[j * G.nx + i]++] = t; }
+    G.start = start; G.items = items;
+    return G;
+  }
+
+  // nearest surface straight down (up=false: highest y <= y0) or up (lowest y >= y0) at (x, z) within maxD
+  function vray(x, z, y0, up, mask, maxD) {
+    const G = grid, i = Math.floor((x - G.x0) / G.c), j = Math.floor((z - G.z0) / G.c);
+    if (i < 0 || j < 0 || i >= G.nx || j >= G.nz) return null;
+    const cell = j * G.nx + i, Tr = G.T;
+    let best = up ? Infinity : -Infinity;
+    for (let q = G.start[cell]; q < G.start[cell + 1]; q++) {
+      const t = G.items[q]; if (!(G.F[t] & mask)) continue;
+      const o = t * 9, ax = Tr[o], ay = Tr[o + 1], az = Tr[o + 2], bx = Tr[o + 3], by = Tr[o + 4], bz = Tr[o + 5], cx = Tr[o + 6], cy = Tr[o + 7], cz = Tr[o + 8];
+      const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(d) < 1e-10) continue;
+      const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d, l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d, l3 = 1 - l1 - l2;
+      if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue;
+      const y = l1 * ay + l2 * by + l3 * cy;
+      if (up ? (y >= y0 && y < best) : (y <= y0 && y > best)) best = y;
+    }
+    return Number.isFinite(best) && Math.abs(best - y0) <= maxD ? best : null;
+  }
+
+  // ray (Moller-Trumbore, both faces) from o along unit d up to len; ignores hits above maxY. Returns {t, nx, nz} or null.
+  function ray(ox, oy, oz, dx, dy, dz, len, mask, maxY = Infinity) {
+    const G = grid, Tr = G.T, c = G.c;
+    const x1 = ox + dx * len, z1 = oz + dz * len;
+    const i0 = Math.max(0, Math.floor((Math.min(ox, x1) - G.x0) / c)), i1 = Math.min(G.nx - 1, Math.floor((Math.max(ox, x1) - G.x0) / c));
+    const j0 = Math.max(0, Math.floor((Math.min(oz, z1) - G.z0) / c)), j1 = Math.min(G.nz - 1, Math.floor((Math.max(oz, z1) - G.z0) / c));
+    const stamp = ++G.s; let best = len, hit = -1;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const cell = j * G.nx + i;
+      for (let q = G.start[cell]; q < G.start[cell + 1]; q++) {
+        const t = G.items[q]; if (G.S[t] === stamp) continue; G.S[t] = stamp; if (!(G.F[t] & mask)) continue;
+        const o = t * 9, ax = Tr[o], ay = Tr[o + 1], az = Tr[o + 2];
+        const e1x = Tr[o + 3] - ax, e1y = Tr[o + 4] - ay, e1z = Tr[o + 5] - az, e2x = Tr[o + 6] - ax, e2y = Tr[o + 7] - ay, e2z = Tr[o + 8] - az;
+        const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+        const det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-12) continue;
+        const inv = 1 / det, sx = ox - ax, sy = oy - ay, sz = oz - az;
+        const u = (sx * px + sy * py + sz * pz) * inv; if (u < 0 || u > 1) continue;
+        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+        const w = (dx * qx + dy * qy + dz * qz) * inv; if (w < 0 || u + w > 1) continue;
+        const d = (e2x * qx + e2y * qy + e2z * qz) * inv;
+        if (d > 1e-4 && d < best && oy + dy * d <= maxY) { best = d; hit = t; }
+      }
+    }
+    if (hit < 0) return null;
+    const o = hit * 9;
+    const e1x = Tr[o + 3] - Tr[o], e1z = Tr[o + 5] - Tr[o + 2], e1y = Tr[o + 4] - Tr[o + 1], e2x = Tr[o + 6] - Tr[o], e2y = Tr[o + 7] - Tr[o + 1], e2z = Tr[o + 8] - Tr[o + 2];
+    let nx = e1y * e2z - e1z * e2y, nz = e1x * e2y - e1y * e2x; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
+    if (nx * dx + nz * dz > 0) { nx = -nx; nz = -nz; }
+    return {t: best, nx, nz};
+  }
+
+  const ground = (x, z, from) => vray(x, z, from, false, 4, 400);
+  const headHit = (x, z, floor) => vray(x, z, floor + 0.1, true, 8, 1.45) !== null;
+  const isIndoor = () => vray(P.x, P.z, P.feet + 1.8, true, 8, 14) !== null;
+
+  function body(ux, uz, len) {
+    let best = null;
+    for (const [h, m] of [[KNEE, 1], [CHEST, 2]]) for (const s of [0, -0.8, 0.8]) {
+      const hit = ray(P.x - uz * s * R, P.feet + h, P.z + ux * s * R, ux, 0, uz, R + len, m);
+      if (hit && (!best || hit.t < best.t)) best = hit;
+    }
+    return best;
+  }
+
+  function move(dx, dz) {
+    let len = Math.hypot(dx, dz); if (len < 1e-6) return 0;
+    let ux = dx / len, uz = dz / len, ok = false;
+    for (let it = 0; it < 3; it++) {
+      const h = body(ux, uz, len);
+      if (!h) { ok = true; break; }
+      const dot = ux * h.nx + uz * h.nz;
+      let sx = ux - h.nx * dot, sz = uz - h.nz * dot; const sl = Math.hypot(sx, sz);
+      if (sl < 0.05) return 0;
+      len *= sl; ux = sx / sl; uz = sz / sl;
+    }
+    if (!ok) return 0;
+    const nx = P.x + ux * len, nz = P.z + uz * len;
+    const g = ground(nx, nz, P.feet + STEP);
+    if (g === null || ground(nx + ux * R, nz + uz * R, P.feet + STEP) === null) return 0;
+    if (headHit(nx, nz, Math.max(g, P.feet))) return 0;
+    P.x = nx; P.z = nz;
+    if (g > P.feet) { P.feet = g; P.vy = 0; }
+    return len;
+  }
+
+  function fall(dt) {
+    const g = ground(P.x, P.z, P.feet + 0.05);
+    if (g === null) { P.vy = 0; return; }
+    if (P.vy === 0 && P.feet - g <= STEP) { P.feet = g; return; }
+    P.vy -= 9.81 * dt; P.feet += P.vy * dt;
+    if (P.feet <= g) { P.feet = g; P.vy = 0; }
+  }
+
+  function spawn() {
+    const st = cur.ix.start || {};
+    const s = (startAt === 'entrance' && st.entrance) || st.access || st.entrance;
+    const c = box.getCenter(new T.Vector3());
+    let x = s ? s[0] : c.x, z = s ? s[2] : c.z, y = s ? s[1] : box.max.y;
+    let g = ground(x, z, y + 1.2);
+    if (g === null) g = ground(x, z, y + 80);
+    P = {x, z, feet: g ?? y, vy: 0};
+    const a = st.access;
+    if (s === st.entrance && a && Math.hypot(x - a[0], z - a[2]) > 0.5) yaw = Math.atan2(x - a[0], z - a[2]);
+    else yaw = Math.atan2(c.x - x, c.z - z);
+    pitch = 0; phase = 0;
+  }
+
+  // third person: behind and above; when a wall below the cut hides the figure, swing up towards a view from above
+  const CAMS = {out: [[3.6, 1.9], [2.6, 2.6], [1.6, 3.3], [0.7, 4.2]], in: [[2.0, 3.2], [1.3, 3.7], [0.7, 4.1], [0.15, 4.4]]};
+  function placeCam(k) {
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const tx = P.x + fx * 0.4, ty = P.feet + 1.1, tz = P.z + fz * 0.4;
+    const list = CAMS[indoor ? 'in' : 'out'];
+    let cx, cy, cz;
+    for (let i = 0; i < list.length; i++) {
+      const back = list[i][0] * (1 + pitch * 0.3), up = list[i][1] + pitch * 1.4;
+      cx = P.x - fx * back; cy = P.feet + up; cz = P.z - fz * back;
+      if (clear(cx, cy, cz, tx, ty, tz) && clear(cx, cy, cz, P.x, P.feet + 0.25, P.z)) break;
+      if (i === list.length - 1) {  // nothing clear: pull in along the line to the figure
+        const dx = cx - tx, dy = cy - ty, dz = cz - tz, L = Math.hypot(dx, dy, dz);
+        const h = ray(tx, ty, tz, dx / L, dy / L, dz / L, L, 16, cutNow);
+        if (h) { const s = Math.max(0.5, h.t - 0.2) / L; cx = tx + dx * s; cy = ty + dy * s; cz = tz + dz * s; }
+      }
+    }
+    cam.position.lerp(new T.Vector3(cx, cy, cz), k);
+    look.lerp(new T.Vector3(tx, ty, tz), Math.min(1, k * 1.5));
+    cam.lookAt(look);
+  }
+  function clear(ax, ay, az, bx, by, bz) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, L = Math.hypot(dx, dy, dz);
+    return !ray(ax, ay, az, dx / L, dy / L, dz / L, L - 0.3, 16, cutNow);
+  }
+
+  function walk(dt) {
+    const K = c => keys[c] ? 1 : 0;
+    const fwd = Math.max(-1, Math.min(1, K('KeyW') + K('ArrowUp') - K('KeyS') - K('ArrowDown') - joy.y));
+    const turn = Math.max(-1, Math.min(1, K('KeyA') + K('ArrowLeft') - K('KeyD') - K('ArrowRight') - joy.x));
+    const run = keys.ShiftLeft || keys.ShiftRight || Math.hypot(joy.x, joy.y) > 0.92;
+    yaw += turn * 2.1 * dt;
+    const spd = (fwd < 0 ? 0.9 : run ? 4.2 : 1.6) * fwd;
+    let moved = 0;
+    const n = Math.max(1, Math.ceil(Math.abs(spd * dt) / 0.08));
+    for (let i = 0; i < n; i++) moved += move(Math.sin(yaw) * spd * dt / n, Math.cos(yaw) * spd * dt / n);
+    fall(dt);
+    // figure
+    fig.position.set(P.x, P.feet, P.z); fig.rotation.y = yaw;
+    phase += moved * 4.2 * Math.sign(fwd || 1);
+    const amp = Math.min(1, moved / Math.max(1e-6, 1.6 * dt)) * (run ? 0.75 : 0.5);
+    const sw = Math.sin(phase) * amp, U = fig.userData;
+    U.legs[0].rotation.x = sw; U.legs[1].rotation.x = -sw; U.arms[0].rotation.x = -sw * 0.8; U.arms[1].rotation.x = sw * 0.8;
+    U.body.position.y = Math.abs(Math.cos(phase)) * amp * 0.04;
+    // indoors: cut the model just above the head; outdoors: whole model
+    const now = isIndoor();
+    indoorT = now === indoor ? 0 : indoorT + dt;
+    if (indoorT > 0.3) { indoor = now; indoorT = 0; }
+    const target = indoor ? P.feet + 2.3 : top + 50;
+    cutNow = Number.isFinite(cutNow) ? cutNow + (target - cutNow) * (1 - Math.exp(-dt * 6)) : target;
+    placeCam(1 - Math.exp(-dt * 7));
+  }
+
+  function tick(fixed) {
+    const dt = typeof fixed === 'number' ? fixed : Math.min(0.05, clock.getDelta());
+    if (mode === 'walk' && P) walk(dt);
+    else { ctl.update(); cutNow = cutOrbit; }
+    clip.constant = Number.isFinite(cutNow) ? cutNow : 1e6;
+    const f = cam.getWorldDirection(FWD);
+    $('#narrow').setAttribute('transform', `rotate(${(-Math.atan2(f.x, -f.z) * 180 / Math.PI).toFixed(1)})`);
+    rr.render(scene, cam);
+  }
+
+  function figure() {
+    const g = new T.Group(), b = new T.Group(); g.add(b);
+    const M = c => new T.MeshStandardMaterial({color: c, roughness: 0.75, metalness: 0});
+    const skin = M(0xe8c3a0), top_ = M(0x2f6db5), legs_ = M(0x35353b), shoe = M(0x1d1d1f), hat = M(0xf2c230), dark = new T.MeshBasicMaterial({color: 0x111111});
+    const add = (geo, mat, x, y, z, p = b) => { const m = new T.Mesh(geo, mat); m.position.set(x, y, z); p.add(m); return m; };
+    const legs = [-1, 1].map(s => { const p = new T.Group(); p.position.set(0.09 * s, 0.86, 0); b.add(p);
+      add(new T.CylinderGeometry(0.068, 0.058, 0.8, 10), legs_, 0, -0.4, 0, p);
+      add(new T.BoxGeometry(0.11, 0.07, 0.24), shoe, 0, -0.83, 0.04, p); return p; });
+    add(new T.CapsuleGeometry(0.17, 0.34, 6, 14), top_, 0, 1.14, 0);
+    const arms = [-1, 1].map(s => { const p = new T.Group(); p.position.set(0.215 * s, 1.40, 0); b.add(p);
+      add(new T.CapsuleGeometry(0.048, 0.44, 4, 8), top_, 0, -0.26, 0, p);
+      add(new T.SphereGeometry(0.052, 10, 8), skin, 0, -0.53, 0.01, p); return p; });
+    add(new T.CylinderGeometry(0.05, 0.06, 0.08, 8), skin, 0, 1.48, 0);
+    add(new T.SphereGeometry(0.11, 20, 16), skin, 0, 1.585, 0);
+    add(new T.SphereGeometry(0.017, 8, 6), dark, -0.04, 1.605, 0.1); add(new T.SphereGeometry(0.017, 8, 6), dark, 0.04, 1.605, 0.1);
+    add(new T.SphereGeometry(0.022, 8, 6), skin, 0, 1.578, 0.112);
+    add(new T.SphereGeometry(0.122, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), hat, 0, 1.63, -0.005);
+    add(new T.CylinderGeometry(0.15, 0.15, 0.014, 24), hat, 0, 1.632, 0.02);
+    const sh = new T.Mesh(new T.CircleGeometry(0.34, 24), new T.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false}));
+    sh.rotation.x = -Math.PI / 2; sh.position.y = 0.03; g.add(sh);
+    g.userData = {legs, arms, body: b};
+    return g;
+  }
+
+  const capture = (el, e) => { try { el.setPointerCapture(e.pointerId); } catch {} };
+  function bind() {
+    const cv = $('#cv'), stage = $('#stage');
+    $('#m-orbit').addEventListener('click', () => setMode('orbit'));
+    $('#m-walk').addEventListener('click', () => setMode('walk'));
+    const restart = () => { spawn(); indoor = isIndoor(); indoorT = 0; cutNow = indoor ? P.feet + 2.3 : top + 50; placeCam(1); };
+    $('#s-entrance').addEventListener('click', () => { startAt = 'entrance'; press('#s-entrance', true); press('#s-access', false); restart(); });
+    $('#s-access').addEventListener('click', () => { startAt = 'access'; press('#s-entrance', false); press('#s-access', true); restart(); });
+    $('#reset').addEventListener('click', () => { if (mode === 'walk') restart(); else { setCut(Infinity, $('#c-all')); view(); } });
+    $('#c-all').addEventListener('click', e => setCut(Infinity, e.currentTarget));
+    $('#cutr').addEventListener('input', e => { const v = +e.target.value; setCut(v >= +e.target.max - 0.01 ? Infinity : v, null); });
+    const fullLabel = () => { $('#full').textContent = document.fullscreenElement || stage.classList.contains('max') ? 'Exit full screen' : 'Full screen'; size(); };
+    $('#full').addEventListener('click', async () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (stage.classList.contains('max')) stage.classList.remove('max');
+      else {
+        try { if (!stage.requestFullscreen) throw new Error('none'); await stage.requestFullscreen(); }
+        catch { stage.classList.add('max'); }
+      }
+      fullLabel();
+    });
+    document.addEventListener('fullscreenchange', fullLabel);
+    addEventListener('keydown', e => {
+      if (mode !== 'walk' || !$('#dlg').open || (e.target instanceof Element && e.target.matches('input,textarea,select'))) return;
+      if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) { keys[e.code] = true; if (e.code.startsWith('Arrow')) e.preventDefault(); }
+    });
+    addEventListener('keyup', e => { keys[e.code] = false; });
+    addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+    cv.addEventListener('pointerdown', e => { if (mode !== 'walk') return; drag.id = e.pointerId; drag.x = e.clientX; drag.y = e.clientY; capture(cv, e); });
+    cv.addEventListener('pointermove', e => {
+      if (mode !== 'walk' || drag.id !== e.pointerId) return;
+      yaw -= (e.clientX - drag.x) * 0.006; pitch = Math.max(-0.6, Math.min(1.2, pitch + (e.clientY - drag.y) * 0.004));
+      drag.x = e.clientX; drag.y = e.clientY;
+    });
+    const up = e => { if (drag.id === e.pointerId) drag.id = null; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    const jz = $('#joy'), kn = $('#knob');
+    const jset = e => {
+      const r = jz.getBoundingClientRect(), R0 = r.width / 2 - 14;
+      let x = (e.clientX - r.left - r.width / 2) / R0, y = (e.clientY - r.top - r.height / 2) / R0; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+      joy.x = x; joy.y = y; kn.style.transform = `translate(${x * R0}px,${y * R0}px)`;
+    };
+    jz.addEventListener('pointerdown', e => { joy.id = e.pointerId; capture(jz, e); jset(e); e.preventDefault(); });
+    jz.addEventListener('pointermove', e => { if (joy.id === e.pointerId) jset(e); });
+    const jend = e => { if (joy.id !== e.pointerId) return; joy.id = null; joy.x = joy.y = 0; kn.style.transform = ''; };
+    jz.addEventListener('pointerup', jend); jz.addEventListener('pointercancel', jend);
+    stage.addEventListener('touchstart', () => { if (mode === 'walk' && $('#joy').hidden) { $('#joy').hidden = false; stage.classList.add('coarse'); } }, {passive: true});
+  }
+
+  function reset() {
+    loading++;
+    if (rr) rr.setAnimationLoop(null);
+    if (cur && mode === 'walk') setMode('orbit');
+    $('#prog').hidden = true; $('#vmsg').hidden = true; $('#hud').hidden = true; $('#cv').hidden = true;
+    $('#stage').classList.remove('max'); $('#full').textContent = 'Full screen';
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+
+  function cancel(e) { if (mode === 'walk' && !$('#hud').hidden) { e.preventDefault(); setMode('orbit'); return true; } return false; }
+  return {open, reset, cancel, state: () => ({mode, P, yaw, indoor, cut: cutNow, cur: cur && cur.t.id, grid: grid && grid.n}),
+    step: (n, dt = 1 / 30) => { for (let i = 0; i < n; i++) tick(dt); return rr && rr.domElement; },
+    // a still of the current view at a fixed size, for the page's posters (web2/posters.py)
+    shot: (w, h) => {
+      if (!rr || !cur) return null;
+      const pr = rr.getPixelRatio();
+      rr.setPixelRatio(1); rr.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+      tick(0);
+      const url = rr.domElement.toDataURL('image/png');
+      rr.setPixelRatio(pr); size();
+      return url;
+    }};
+})();
+
+// ------------------------------------------------------------ start
+function init(data) {
+  D = data; TASKS = Object.keys(D.tasks).sort(); curTask = TASKS[0];
+  const w = {walk: .16, light: .13, structure: .16, rules: .12, program: .18, vehicle: .05, drawings: .12};
+  if ($('#weights')) $('#weights').textContent = Object.entries(w).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', ');
+  $('#status').textContent = status();
+  const rv = D.trials.filter(t => !t.infra && t.review?.verdict), n = v => rv.filter(t => t.review.verdict === v).length;
+  if (rv.length) {
+    $('#tally').hidden = false;
+    const passed = n('approved') + n('conditions');
+    $('#tally').innerHTML = `Of ${rv.length} designs, <b>${passed} passed the permit review</b>` +
+      (passed ? ` (${n('approved')} approved, ${n('conditions')} with conditions)` : '') + `; ${n('rejected')} were rejected. ` +
+      'The score, 0 to 100, is the share of the requirements a design meets, weighted by how much they matter.';
+  }
+  board(); briefs(); gallery(); trialsTable(); calibration(); scatter(); scatterRO.observe(sv);
+}
+
+const dlg = $('#dlg');
+$('#x').addEventListener('click', () => dlg.close());
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+dlg.addEventListener('cancel', e => V.cancel(e));
+dlg.addEventListener('close', () => { V.reset(); CUR = null; });
+$('#go').addEventListener('click', () => { if (CUR) V.open(CUR); });
+window.__archbenchViewer = V;
+
+// ?posters (web2/posters.py serves the page): open each model, take a still of its opening view, post it back
+async function posters() {
+  const ts = D.trials.filter(has3D), out = window.__posters = {done: 0, failed: [], of: ts.length};
+  for (const t of ts) {
+    try {
+      await sheet(t.id);
+      await V.open(t);
+      const png = V.shot(1440, 600);
+      const r = png && await fetch('__poster', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({task: t.task, model: t.model, id: t.id, png})});
+      if (r && r.ok) out.done++; else out.failed.push(t.id);
+    } catch (e) { out.failed.push(t.id); }
+    document.title = `posters ${out.done}/${ts.length}`;
+  }
+  $('#dlg').close();
+  out.finished = true;
+}
+
+const glbP = fetch('data/glb/index.json').then(r => r.ok ? r.json() : null).catch(() => null);
+Promise.all([fetch('data/results.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }), glbP])
+  .then(([data, g]) => { GLB = g; init(data); if (new URLSearchParams(location.search).has('posters')) posters(); })
+  .catch(e => { $('#rows').innerHTML = `<p class="bad" style="padding:16px 8px">Could not load the results (${esc(e.message)}).</p>`; });
+}
+</script>
+</body>
+</html>

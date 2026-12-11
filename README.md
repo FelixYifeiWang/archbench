@@ -1,7 +1,98 @@
-# archbench results
+# archbench
 
-Results page for archbench, a benchmark where AI models design a house from a client's brief, a site survey and local rules, and a deterministic grader reviews the design as a building permit would.
+AI models design a house. Each model gets a client's brief, a site survey and the local rules, works in a
+sandbox for up to two hours, and delivers the house as a 3D model (`model.glb` with `design.json`) with plans
+and sections. A deterministic grader then reviews the design the way a building permit review would: it
+measures the geometry and simulates people, cars, light and loads on it.
 
-Live page: https://felixyifeiwang.github.io/archbench/
+**Results:** https://felixyifeiwang.github.io/archbench/ (provisional)
 
-Static site: `index.html` reads `data/results.json`, the render packs `data/img-*.json` and the 3D models in `data/glb/`. Provisional results; see the Method section on the page.
+## How a design is scored (grader v3.1)
+
+Two results per design, in the manner of Agents' Last Exam:
+
+- **Pass**: the permit is granted. No life-safety check fails, and at most 3 code checks fail
+  (approved, or approved with conditions). Models are ranked by their pass rate.
+- **Score, 0 to 100**: a weighted checklist. Life-safety 40, code 20, the client's brief 30, drawings 10.
+  Life-safety and code checks count as passed or failed; brief and drawing checks keep partial credit.
+  Checks the grader could not settle (inconclusive) are left out.
+  - A design whose own claims (areas, loads) disagree with what is measured is capped at 50.
+  - A design missing its model or plans scores 0.
+- **Style**: two LLM judges from two providers rate renders and plans against the brief. Their rating is
+  shown and not scored; it is the only judged step.
+
+Each check names its clause and measured value, so a report reads like a plan-review letter. Grader
+modules (`archbench/grader2/`, see its README):
+
+| Module | Measures |
+|---|---|
+| `walk.py` | rooms reachable on foot, door and hall widths, stairs step by step, headroom, ramps, guards at drops, routes |
+| `light.py` | roof cover, ceiling height, daylight, sun hours, ventilation, escape windows, privacy |
+| `structure.py`, `plate.py` | loads and combinations per local code, plate finite elements for floors and roofs, shear and punching, walls and columns, foundations against the soil, lateral system |
+| `rules.py` | height, coverage, floor area ratio, setbacks, boundary walls, trees, U-values, flood rules |
+| `program.py` | the brief: required spaces, furniture and cars fit, sleeping places, relations, drawings match the model |
+| `vehicle.py` | the design car driven from the site access into every parking bay and out again, with its turning circle |
+
+## Tasks
+
+`tasks-v2/` holds three briefs, each on a real site with its local rules:
+
+| Task | Site | Rules |
+|---|---|---|
+| `city-lot-house` | Bandung, Indonesia | SNI structural standards, Bandung Perda and RDTR |
+| `meadow-villa` | Poissy, France | PLUi GPS&O, Eurocodes (French annexes), RE2020 |
+| `stream-retreat` | Stewart Township, Pennsylvania, USA | Pennsylvania UCC (IRC 2021, IECC 2021), township zoning, state stream rules |
+
+Each task has `brief.md`, `site_report.md`, `regulations.md` (what the model reads), `site.json` (the
+survey), and `spec/*.yaml` (every number the grader uses, with the clause it comes from). The briefs are
+adapted from documented houses; `tasks-v2/PROVENANCE.md` and `notes/research/` give the sources and mark
+what is documented, adapted or estimated. The delivery contract is `tasks-v2/_shared/contract.md`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `archbench/grader2/` | the grader (and its tests) |
+| `archbench/style/` | renders for the style judges, and the judges |
+| `archbench/stress2.py`, `calibrate2.py` | negative controls: a design broken in known ways must lose points |
+| `archbench/collect2.py` | gathers graded runs into `results.json` for the page |
+| `harness/archbench_agent/` | the agent harness (native tool use, OpenAI and Anthropic adapters) for Harbor |
+| `tasks-v2/build.py` | builds the Harbor task directories |
+| `infra/` | scripts for the benchmark host: runs, regrading, style judging, calibration |
+| `web2/` | the results page (`index.html`) and its build scripts |
+| `tasks/`, `archbench/grader/` | version 1, superseded |
+
+## Running
+
+The grader needs embree ray casting. It and its tests run in the image `archbench-env:0.2`:
+
+```bash
+docker build -t archbench-env:0.1 -f tasks/_shared/base.Dockerfile .
+docker build -t archbench-env:0.2 -f infra/env-0.2.Dockerfile .
+docker run --rm -v "$PWD":/w -w /w archbench-env:0.2 python3 -m pytest -q archbench/grader2/tests
+```
+
+Grade one submission (a directory laid out as the contract asks):
+
+```bash
+docker run --rm -v "$PWD":/w -w /w archbench-env:0.2 python3 archbench/grader2/run.py \
+  --spec tasks-v2/meadow-villa/spec --site tasks-v2/meadow-villa/site.json --output <submission dir> \
+  --report report.json --reward reward.json
+```
+
+Models run through Harbor with the harness in `harness/`
+(`infra/run_v2.sh`). API keys come from an env file on the host and are never committed. The host scripts
+read `infra/ssh_config` and `infra/host.env`; copy the `.example` files and fill them in.
+
+The page: `collect2.py`, then `web2/posters.py` (stills of each 3D model taken by the page's own viewer),
+`web2/pack.py`, and `web2/build_gh.py` for the static site.
+
+## Status
+
+Provisional. The results cover OpenAI models for now, mostly one run per task and model, so the spread
+between runs is not yet known for most of them. The grader is checked by hand after each regrade: frequent
+failures are traced to the geometry before they are trusted.
+
+## License
+
+MIT, see `LICENSE`.

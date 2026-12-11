@@ -1,0 +1,96 @@
+# grader2/light.py: rays for shelter, ceiling heights, glazing, daylight, morning sun, the falls, woods, escape windows.
+# Sources: B = brief.md, RA / RB = regulations.md Part A / Part B, S = site_report.md / site.json.
+light:
+  latitude: 39.9                # S: latitude 39.9 N (used only if site.json has none)
+  glass_transmittance: 0.7      # per glazing element crossed (a double-glazed unit)
+  trees:
+    crown_transmittance: 0.5    # hemlock crowns pass about half the light across their diameter
+    crown_base_frac: 0.2        # hemlocks keep low branches: crown from 20% of the height (site.json 20-30 m)
+  woods:
+    halving_m: 10.0             # the wooded far bank (top_z 24): light halves per 10 m of canopy
+  grid: 0.5
+  max_points_per_room: 300
+
+  checks:
+    roof_cover:                 # B priority 4: "roofs that leak", "stay dry"; B: shelter for 3 cars (carport included)
+      source: brief
+      weight: 1.5
+      good: 0.98
+      bad: 0.5
+    ceiling_height:             # RA IRC R305: habitable rooms, halls and bathrooms >= 2.13 m; beams >= 1.93 m
+      source: regulations A
+      weight: 1.0
+      rules:
+        - {types: [living, dining, kitchen, bedroom, study, workroom, family_room, entrance, hall, circulation,
+                   bathroom, wc, laundry], min: 2.13}
+      beam_min: 1.93
+    enclosure:                  # B priority 4: "stay dry and free of mould"; a carport "need not be closed in"
+      source: brief
+      weight: 1.0
+      allowance: 0.10
+      bad: 0.5
+      exclude_types: [carport]
+    glazing_ratio:              # RA IRC R303.1: glazing >= 8% of each habitable room's floor area
+      source: regulations A
+      weight: 0.75
+      target: 0.08
+    openable_ratio:             # RA IRC R303.1: openable area >= 4% (also RB "Damp": windows that open)
+      kind: glazing_ratio
+      measure: openable
+      source: regulations A
+      weight: 0.75
+      target: 0.04
+    daylight:                   # no daylight rule in the regulations: project quality, median DF >= 1.5%
+      source: project quality
+      weight: 0.75
+      median_target: 1.5
+      height: 0.85
+      inset: 0.5
+      rays: 384
+      irc: {enabled: true, R: 0.4, R_fw: 0.3, R_cw: 0.6}   # B: stone, wood, colours of the woods (darker finishes)
+    morning_sun:                # B: "We do not like being woken by the sun shining in our eyes"
+      source: brief
+      weight: 0.75
+      types: [bedroom]
+      day: 172                  # 21 June, earliest sunrise
+      until_h: 8.0              # solar time
+      height: 0.6               # bed / pillow height
+    falls_distance:             # B priority 1: "live as close to the falls as we can: to hear them all the time"
+      source: brief
+      weight: 1.5
+      line_id: falls            # S: the lip of the falls, x = 46, y 24-34
+      types: [living, dining, family_room]
+      good_m: 10.0              # the ledge reaches 22 m north of the stream; full marks within 10 m
+      bad_m: 40.0
+    falls_sight:                # B: "The heart of the place for us is the waterfall"
+      source: brief
+      weight: 1.0
+      line_id: falls
+      types: [living, dining, family_room]
+      water_within_m: 30.0      # the falls, or the water within 30 m of them
+      eye_height: 1.2
+      target: 0.5               # half of the living-space eye points see the falls or the water
+    woods_view:                 # B priority 2: "look out into the woods, from every room if you can"
+      source: brief
+      weight: 1.0
+      types: [living, dining, kitchen, family_room, study, workroom, bedroom, bathroom, dressing]
+      min_fraction: 0.02        # at least 2% of eye-level rays leave through glazing
+      eye_height: 1.5
+    escape_windows:             # RA IRC R310: every sleeping room has an emergency escape window
+      source: regulations A
+      weight: 1.0
+      types: [bedroom]
+      area_m2: 0.53             # 5.7 ft2 net clear opening
+      area_ground_m2: 0.46      # 5.0 ft2 when the sill is within 44 in of the grade outside
+      height_m: 0.61            # 24 in
+      width_m: 0.51             # 20 in
+      sill_max_m: 1.12          # 44 in
+    sun_and_shade:              # B priority 3 and "Outdoor living: ... some in sun and some in shade"
+      kind: sun_outdoor
+      source: brief
+      weight: 0.75
+      types: [terrace, courtyard, roof_garden, balcony]
+      days: [172]               # 21 June
+      target_h: 3.0             # the sunniest outdoor space: >= 3 h of sun ("sun on the rocks")
+      shade_max_h: 1.0          # and at least one outdoor space in shade (<= 1 h)
+      height: 0.5

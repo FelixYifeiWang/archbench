@@ -1,0 +1,70 @@
+# grader2/walk.py: people walking through the house on its geometry (2.5D navigation grid).
+# Sources: B = brief.md, RA / RB = regulations.md Part A / Part B. Lengths in metres.
+walk:
+  # ---------------------------------------------------------------- the walking person and the grid (grader norms)
+  cell: 0.10              # grid spacing; coarsened automatically above max_columns
+  max_columns: 1600000
+  margin: 3.0             # sampled around the building, the spaces and the gate
+  body_height: 1.95       # clear height a person needs above the floor
+  body_radius: 0.30       # half a person's width: openings under 0.60 m cannot be passed
+  max_step: 0.22          # highest step climbed; RB stairs have risers <= 0.18, a 0.5 m ledge is not climbed
+  max_slope_deg: 40       # steepest walkable surface
+  roof_max_slope_deg: 10  # roofs are walked on only as flat terraces
+  snap_radius: 5.0        # the gate (site.json access "gate", (80, 0)) snaps to walkable ground within this
+
+  reach:
+    source: regulations B   # RB "Reaching the rooms: Every room can be reached on foot from the entrance through doors, stairs or ramps."
+
+  doors:
+    source: regulations B
+    width: 0.80                 # RB Doors: "Clear width ... >= 0.80 m elsewhere"
+    width_main_entrance: 0.90   # RB Doors: "Clear width >= 0.90 m at the main entrance"
+    main_entrance_types: [entrance, hall]   # the main entrance is the widest outside door of these spaces
+    height: 2.04                # RB Doors: "Clear height >= 2.04 m"
+    external: true              # the 0.80 m rule covers every door, outside doors included
+
+  # hallways: none. regulations.md sets no corridor width for this house.
+
+  stairs:
+    source: regulations B
+    riser_max: 0.18             # RB Stairs: "Riser <= 0.18 m"
+    going_min: 0.24             # RB Stairs: "Going >= 0.24 m"
+    blondel: [0.60, 0.64]       # RB Stairs: "0.60 <= 2 x riser + going <= 0.64 m"
+    width_min: 0.90             # RB Stairs: "Width >= 0.90 m"
+    width_min_staff: 0.80       # RB Stairs: "(staff stair >= 0.80 m)": a stair whose stair spaces are all user staff
+    headroom_min: 2.00          # RB Stairs: "Headroom >= 2.00 m above the pitch line"
+    risers_per_flight_max: 18   # RB Stairs: "At most 18 risers between landings"
+
+  ramps:
+    source: regulations B
+    slope_max: 0.125            # RB Ramps for walking: "Slope <= 1 : 8 (12.5%)"
+    width_min: 1.00             # RB Ramps for walking: "Width >= 1.00 m"
+
+  guards:
+    source: regulations A
+    trigger: 1.00               # RA Safety in use: "A guard is needed wherever people can reach an edge with a drop of more than 1.00 m"
+    probe: 0.50                 # grader norm: the drop is the lowest surface within 0.5 m beyond the edge
+    height: 1.00                # RA: "A guard is at least 1.00 m high,
+    height_thick: 0.80          #      or 0.80 m where the parapet is at least 0.50 m thick"
+    thick_min: 0.50
+    gaps: [[0.80, 0.11], [99, 0.18]]   # RA: "Gaps in a guard: under 0.11 m up to 0.80 m height, and under 0.18 m above"
+
+  routes:
+    - name: staff, deliveries and cars kept out of the family's rooms
+      source: brief
+      # B "Must never happen: staff, deliveries or cars passing through the living room, the dining room or our
+      # bedrooms"; B "They need their own way in and out". Every staff space, the kitchen, pantry, laundry and
+      # garage must be reachable from the gate without entering the living or dining room or a family or guest bedroom.
+      from: access
+      to: [{users: [staff]}, {types: [kitchen, pantry, laundry, garage]}]
+      each: true
+      avoid: [{types: [living, dining]}, {types: [bedroom, dressing], users: [family, guest]}]
+    - name: driver's flat with its own entrance
+      source: brief
+      # B "Driver: A small flat: bedroom and shower room, with its own entrance"; B "Must never happen: ... the
+      # driver's entrance through the house". From the gate to every space named driver/chauffeur through nothing
+      # but the flat itself, the garage and outdoor spaces.
+      from: access
+      to: {name: "driver|chauffeur"}
+      each: true
+      avoid: {all: true, not: [{name: "driver|chauffeur"}, {types: [garage, carport, terrace, courtyard, roof_garden, balcony]}]}

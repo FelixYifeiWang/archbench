@@ -1,0 +1,76 @@
+# grader2/walk.py: people walking through the house on its geometry (2.5D navigation grid).
+# Sources: B = brief.md, RA / RB = regulations.md Part A / Part B (IRC 2021 as adopted in Pennsylvania). Metres.
+walk:
+  # ---------------------------------------------------------------- the walking person and the grid (grader norms)
+  cell: 0.10
+  max_columns: 1600000
+  margin: 3.0
+  body_height: 1.95
+  body_radius: 0.30
+  max_step: 0.22          # RA risers may be 0.210 m; a 0.5 m ledge is not climbed
+  max_slope_deg: 40       # the cliff (y 58-60) and the rock faces are not walkable; a 30 deg path is
+  roof_max_slope_deg: 10
+  snap_radius: 5.0        # site.json access "drive-end" (20, 70), z +8
+  water_reach: 1.0        # "at the water": within 1 m of the stream polygon...
+  water_step: 0.60        # ...and at most 0.6 m above its normal level (site.json water normal_z -3.0 / -9.0)
+
+  reach:
+    source: regulations B   # RB "Reaching the rooms: Every room and every terrace can be reached on foot from the drive through doors, stairs or ramps."
+
+  doors:
+    source: regulations B
+    width: 0.80             # RB "Doors inside: Clear width >= 0.80 m,
+    height: 2.03            #      clear height >= 2.03 m"
+    external: false         # outside doors are judged by the egress rule below
+
+  egress:
+    source: regulations A
+    width: 0.81             # RA Escape (IRC R311.2): "At least one door leads directly outside, at least 0.81 m clear wide
+    height: 1.98            #      and 1.98 m high"
+
+  hallways:
+    source: regulations A
+    min_width: 0.91         # RA Escape (IRC R311.6): "Hallways. At least 0.91 m wide."
+    types: [hall, circulation]
+
+  stairs:
+    source: regulations A
+    riser_max: 0.210                 # RA Stairs (IRC R311.7): "riser no more than 0.210 m (8 1/4 in)"
+    going_min: 0.229                 # RA: "tread at least 0.229 m (9 in)"
+    width_min: 0.91                  # RA: "at least 0.91 m (36 in) wide"
+    headroom_min: 2.03               # RA: "headroom at least 2.03 m (6 ft 8 in)"
+    rise_between_landings_max: 3.84  # RA: "at most 3.84 m (151 in) of rise between landings"
+
+  ramps:
+    source: regulations A
+    slope_max: 0.0833       # RA Ramps (IRC R311.8): "slope no more than 1 : 12 (8.33%)"; no width is set
+
+  guards:
+    source: regulations A
+    trigger: 0.76           # RA Guards (IRC R312): "more than 0.76 m (30 in) above the floor or ground
+    probe: 0.91             #      within 0.91 m of its edge"
+    height: 0.91            # RA: "at least 0.91 m (36 in) high,
+    height_stair: 0.86      #      or 0.86 m along the side of a stair"
+    gaps: [[99, 0.10]]      # RA: "a 0.10 m (4 in) sphere must not pass through it"
+
+  routes:
+    - name: staff between their rooms, the kitchen and the cars, not through our bedrooms
+      source: brief
+      # B "Must never happen: the staff's way between their rooms, the cars and the kitchen passing through our
+      # bedrooms"; B "Staff: A bedroom each and a shower room, near the kitchen and the cars".
+      between:
+        - [{types: [bedroom], users: [staff]}]
+        - [{types: [kitchen]}]
+        - [{types: [carport, garage]}]
+      avoid: [{types: [bedroom, dressing], users: [family, guest]}]
+    - name: from the living room into the water
+      source: brief
+      # B "We would love to get into the water from the house without a long walk round"; B "A way into the
+      # water: A plunge pool in the stream, or steps down to it"; B "Should be close: the way down to the water
+      # and the living room". Walk from the living room to within 1 m of the stream at most 0.6 m above its
+      # normal level, or to a plunge-pool space. Full credit within 30 m of walking, none beyond 100 m
+      # (grader norm for "without a long walk round").
+      from: {types: [living, family_room]}
+      to: [water, {name: "plunge|pool|bathing"}]
+      each: false
+      max_distance: [30, 100]

@@ -1,0 +1,107 @@
+# structure.py (grader v2): weight, load path, spans, foundations, floods, lateral system, wind for meadow-villa.
+# Every number names its clause: regulations.md (A = law, B = project standards), site_report.md, contract.md.
+# "est." marks an engineering estimate where the documents give no figure.
+structure:
+  grid_m: 0.05                    # analysis raster (method, not a rule)
+  contact_tol_m: 0.08             # touching = within 8 cm (method)
+  side_tol_m: 0.06                # slabs framed into walls, beams into columns (method)
+  ground_tol_m: 0.10              # bottom at most 10 cm above the terrain still "on the ground" (method)
+  open_mesh_thickness_m: 0.15     # an open (surface) mesh is weighed as area / 2 x 0.15 m (method)
+  unit_weight_kN_m3:              # A, Structure: "Self-weight"
+    concrete: 25.0                # reinforced concrete 25
+    masonry: 20.0                 # 18-22 "to suit the units": middle value
+    steel: 78.5
+    glass: 25.0
+    timber: 5.0
+    stone: 25.0                   # not in the regulations: est. (EN 1991-1-1 Annex A, limestone 20-29)
+    mineral_wool: 0.3             # contract.md: insulation, render, tiles, soil 0.3 / 18 / 19 / 18
+    render: 18.0
+    roof_tile: 19.0
+    soil: 18.0
+  default_unit_weight_kN_m3: 20.0 # unknown material: est.
+  water_kN_m3: 10.0               # water in tanks (9.81 rounded)
+  live_kPa:                       # A, Structure: imposed loads (NF EN 1991-1-1/NA)
+    default: 2.5                  # floors of the house 1.5 + movable partitions 1.0
+    roof: 0.4                     # roofs not walked on
+    by_space:
+      living: 2.5                 # floors 1.5 + partitions 1.0
+      dining: 2.5
+      kitchen: 2.5
+      pantry: 2.5
+      bedroom: 2.5
+      bathroom: 2.5
+      wc: 2.5
+      dressing: 2.5
+      study: 2.5
+      workroom: 2.5
+      family_room: 2.5
+      entrance: 2.5
+      hall: 2.5
+      circulation: 2.5
+      laundry: 2.5
+      service: 2.5
+      storage: 2.5
+      plant: 2.5
+      other: 2.5
+      stair: 2.5                  # stairs 2.5
+      ramp: 2.5                   # walked like the stairs
+      garage: 2.5                 # garage, cars up to 3 t
+      carport: 2.5
+      terrace: 3.5                # balconies and terraces 3.5
+      balcony: 3.5
+      roof_garden: 3.5            # roofs walked on: as the floors they serve (a terrace)
+      courtyard: 3.5
+  snow:
+    ground_kPa: 0.45              # A / site report: s_k = 0.45 kN/m2, region A1 below 200 m
+    roof_factor: 0.8              # est.: EN 1991-1-3 mu1 = 0.8 for roofs up to 30 deg
+    min_kPa: 0.0
+    flat_extra_kPa: 0.2           # A: "Roofs flatter than 3% carry an extra 0.2 kN/m2"
+    flat_max_slope: 0.03
+    slope_deg: [30, 60]           # EN 1991-1-3: mu1 falls from 0.8 at 30 deg to 0 at 60 deg
+  E_GPa: {concrete: 30, timber: 11, steel: 200, masonry: 5, stone: 20}   # est. (typical moduli)
+  E_eff_factor: {concrete: 0.5}   # est.: cracking and creep halve the concrete modulus
+  deflection:
+    source: regulations A
+    cantilever_span_factor: 2.0   # A: "For a cantilever, take the span as twice its length"
+    lateral_spread_m: 0.6         # est.: a line load on a slab spreads over about 1.5 m of width
+    limits:
+      - {applies: [floor, roof], load: total, ratio: 250}         # A: span/250 under all loads
+      - {applies: [floor, roof], load: incremental, ratio: 500}   # A: span/500 after partitions and finishes
+  strength:
+    load_factor: 1.4              # est.: EN 1990 1.35 G + 1.5 Q averages about 1.4 (beams and stairs)
+    combinations:                 # A (Eurocodes, French NA): EN 1990 6.4.3.2 (6.10), psi0 0.7 imposed, 0.5 snow (< 1000 m)
+      - {G: 1.35, Q: 1.5, S: 0.75}
+      - {G: 1.35, Q: 1.05, S: 1.5}
+      - {G: 1.35, Q: 0.0, S: 0.0}
+    concrete_fck_MPa: 25          # est.: C25/30
+    concrete_k: 0.15              # M_Rd = 0.15 fck b d2 (singly reinforced, near the balanced limit)
+    allow_bending_MPa: {timber: 10, steel: 150, masonry: 0.25, stone: 1.0}   # est. allowable stresses
+  compression:
+    allow_MPa: {concrete: 10, masonry: 1.5, stone: 4.0, timber: 8.0, steel: 140}   # est. service stresses
+    buckling_fs: 3.0              # est.: Euler load / 3
+    wall_slenderness_max: 27      # EN 1996-1-1 5.5.1.4: h_ef / t_ef <= 27
+    storey_height_m: 3.5          # used when levels give no floor_to_floor
+  cantilever_backspan: null       # no backspan rule here
+  foundations:
+    overload_zero_at: 2.0         # score 1 within the allowable, 0 at twice it (site report allowable values)
+    subgrade_k_MN_m3: 50          # est.: medium dense sand and gravel
+    max_spread_m: 4.0
+    block_m: 0.25
+    depth_zero_at_fraction: 0.5   # depth score 0 at half the minimum depth
+    pile_min_length_m: 3.0
+    rock_words: [rock, sandstone, limestone, boulder, shelf]
+    soft_words: []
+    differential: false           # one stratum (gravel) under any sensible design: informative only
+  flood:
+    mode: none
+    reason: "outside the Seine flood risk plan, on the crest of a hill (regulations A, Natural risks)"
+  lateral:
+    enabled: false
+    reason: "seismic zone 1 (very low): no seismic design is required for a house (regulations A)"
+  wind:
+    V_m_s: 24.0                   # A / site report: v_b,0 = 24 m/s, region 2
+    exposure_factor: 2.0          # est.: EN 1991-1-4 c_e(z) about 2.0 for terrain II at 8 m (peak pressure)
+    Cp: 1.3                       # net pressure coefficient on the projected area (windward + leeward)
+    fs_required: 1.5              # factor of safety against overturning and sliding
+    fs_zero: 1.0
+    friction: 0.5                 # est.: concrete on gravel

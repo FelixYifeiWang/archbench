@@ -1,0 +1,30 @@
+# vehicle.py (grader v2): cars for stream-retreat. Hybrid A* with the design car from the drive end to the car shelter.
+vehicle:
+  source: regulations B                 # "Cars" row of Part B
+  car:
+    length: 5.5                         # regulations B: design car 5.5 m long
+    width: 2.0                          #   2.0 m wide
+    turning_circle: 13.0                #   13.0 m turning circle; rear-axle radius taken as 13/2 - 2.0/2
+    rear_overhang: 0.22                 # typical large car (not in the documents)
+    margin: 0.10
+  reverse: true                         # regulations B: "reversing out of a parking space is acceptable"
+  reverse_penalty: 2.0
+  access: [drive_end]                   # site_report: the gravel drive ends at the north-west corner (20, 70), z +8
+  drive_area: terrain                   # site_report: the survey area lies inside a much larger property, and the drive
+                                        #   ends on its edge; the shelter may stand by the drive where levels are known
+  street: false
+  cars: 3                               # brief: Cars | shelter for 3 cars near the drive
+  types: [carport, garage]
+  gap: 0.6
+  side: 0.5
+  end: 1.0
+  others_parked: false
+  max_slope: 0.15                       # the hillside (about 50%) and the cliff are not drivable: the design must build the way
+  max_step: 0.15
+  clear_height: 2.2
+  tree_clearance: 0.3                   # site.json trees: the hemlocks
+  obstacle_features: [boulder]          # site.json features: the family's boulder (not in the terrain grid); the cliff is caught by the slope
+  cell: 0.25
+  headings: 72
+  time_budget_s: 100
+  search_cap_s: 25

@@ -1,0 +1,21 @@
+task: courtyard-house
+height_datum: 0.0
+max_height_m: 8.5
+levels: [2, 2]
+net_floor_area_m2: [240, 380]
+program:
+  - {type: garage, level: "#0", count: 2, min_area: 13}
+  - {type: entrance, level: "#0", count: 1, min_area: 4}
+  - {type: living, level: "#0", count: 1, min_area: 20}
+  - {type: dining, level: "#0", count: 1, min_area: 12}
+  - {type: kitchen, level: "#0", count: 1, min_area: 8}
+  - {type: study, level: "#0", count: 1, min_area: 8}
+  - {type: service, level: "#0", count: 1, min_area: 6}
+  - {type: [wc, bathroom], level: "#0", count: 1, min_area: 2.5}
+  - {type: bedroom, level: "#1", count: 4, min_area: 10}
+  - {type: bathroom, level: "#1", count: 3, min_area: 4}
+  - {type: courtyard, level: "#0", count: 1, min_area: 55}
+checks:
+  - {kind: spaces_within_zone, label: "all rooms inside the lot minus the 1.5 m rear setback", types: enclosed, zone: buildable}
+  - {kind: open_to_sky, label: "courtyard open to the sky (<= 30% covered, e.g. by a bridge)", types: [courtyard], max_cover: 0.30}
+  - {kind: adjacent_to, label: "every bedroom faces the courtyard or the front/rear facade", types: [bedroom], to_types: [courtyard], or_building_ends: true, max_distance: 0.6}

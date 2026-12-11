@@ -1,0 +1,241 @@
+{
+ "height_datum": 0.0,
+ "levels": [
+  {
+   "id": "L0",
+   "name": "Living level",
+   "elevation": 0.5,
+   "floor_to_floor": 3.2
+  },
+  {
+   "id": "L1",
+   "name": "Bedroom level",
+   "elevation": 3.7,
+   "floor_to_floor": 3.0
+  },
+  {
+   "id": "L2",
+   "name": "Study level",
+   "elevation": 6.7,
+   "floor_to_floor": 3.0
+  }
+ ],
+ "spaces": [
+  {
+   "id": "S01",
+   "name": "Living hall",
+   "type": "living",
+   "level": "L0",
+   "rect": [
+    28,
+    37,
+    40,
+    45
+   ]
+  },
+  {
+   "id": "S02",
+   "name": "Dining",
+   "type": "dining",
+   "level": "L0",
+   "rect": [
+    40,
+    37,
+    45,
+    42
+   ]
+  },
+  {
+   "id": "S03",
+   "name": "Kitchen",
+   "type": "kitchen",
+   "level": "L0",
+   "rect": [
+    40,
+    42,
+    44,
+    45
+   ]
+  },
+  {
+   "id": "S04",
+   "name": "Entrance",
+   "type": "entrance",
+   "level": "L0",
+   "rect": [
+    28,
+    45,
+    34,
+    49
+   ]
+  },
+  {
+   "id": "S05",
+   "name": "Stair",
+   "type": "stair",
+   "level": "L0",
+   "rect": [
+    34,
+    45,
+    37,
+    49
+   ]
+  },
+  {
+   "id": "T01",
+   "name": "Stream terrace",
+   "type": "terrace",
+   "level": "L0",
+   "rect": [
+    28,
+    28.5,
+    40,
+    36.8
+   ]
+  },
+  {
+   "id": "S11",
+   "name": "Bedroom 1",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    28,
+    40,
+    33,
+    44.5
+   ]
+  },
+  {
+   "id": "S12",
+   "name": "Bedroom 2",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    33,
+    40,
+    38,
+    44.5
+   ]
+  },
+  {
+   "id": "S13",
+   "name": "Bath 1",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    38,
+    40,
+    40.5,
+    42.5
+   ]
+  },
+  {
+   "id": "S14",
+   "name": "Bath 2",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    38,
+    42.5,
+    40.5,
+    45
+   ]
+  },
+  {
+   "id": "S15",
+   "name": "Corridor",
+   "type": "circulation",
+   "level": "L1",
+   "rect": [
+    28,
+    44.7,
+    34,
+    47
+   ]
+  },
+  {
+   "id": "S16",
+   "name": "Stair",
+   "type": "stair",
+   "level": "L1",
+   "rect": [
+    34,
+    45,
+    37,
+    49
+   ]
+  },
+  {
+   "id": "T02",
+   "name": "Bedroom terrace",
+   "type": "terrace",
+   "level": "L1",
+   "rect": [
+    30,
+    30,
+    44,
+    39.8
+   ]
+  },
+  {
+   "id": "S21",
+   "name": "Bedroom 3",
+   "type": "bedroom",
+   "level": "L2",
+   "rect": [
+    30,
+    40,
+    35,
+    45
+   ]
+  },
+  {
+   "id": "S22",
+   "name": "Bath 3",
+   "type": "bathroom",
+   "level": "L2",
+   "rect": [
+    35,
+    40,
+    37.5,
+    42.5
+   ]
+  },
+  {
+   "id": "S23",
+   "name": "Study",
+   "type": "study",
+   "level": "L2",
+   "rect": [
+    35,
+    42.7,
+    40,
+    45
+   ]
+  },
+  {
+   "id": "S24",
+   "name": "Stair",
+   "type": "stair",
+   "level": "L2",
+   "rect": [
+    34,
+    45,
+    37,
+    49
+   ]
+  },
+  {
+   "id": "T03",
+   "name": "Upper terrace",
+   "type": "terrace",
+   "level": "L2",
+   "rect": [
+    37.7,
+    36,
+    44,
+    40
+   ]
+  }
+ ]
+}

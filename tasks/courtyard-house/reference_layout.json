@@ -1,0 +1,331 @@
+{
+ "height_datum": 0.0,
+ "levels": [
+  {
+   "id": "L0",
+   "name": "Ground floor",
+   "elevation": 0.0,
+   "floor_to_floor": 3.5
+  },
+  {
+   "id": "L1",
+   "name": "Upper floor",
+   "elevation": 3.5,
+   "floor_to_floor": 3.3
+  }
+ ],
+ "spaces": [
+  {
+   "id": "G01",
+   "name": "Garage west",
+   "type": "garage",
+   "level": "L0",
+   "rect": [
+    0.2,
+    0.2,
+    4.9,
+    4.4
+   ]
+  },
+  {
+   "id": "G02",
+   "name": "Garage east",
+   "type": "garage",
+   "level": "L0",
+   "rect": [
+    7.3,
+    0.2,
+    12.0,
+    4.4
+   ]
+  },
+  {
+   "id": "G03",
+   "name": "Entrance",
+   "type": "entrance",
+   "level": "L0",
+   "rect": [
+    4.9,
+    0.2,
+    7.3,
+    4.4
+   ]
+  },
+  {
+   "id": "G04",
+   "name": "Guest WC",
+   "type": "wc",
+   "level": "L0",
+   "rect": [
+    0.2,
+    4.4,
+    2.5,
+    7.8
+   ]
+  },
+  {
+   "id": "G05",
+   "name": "Maid's room",
+   "type": "service",
+   "level": "L0",
+   "rect": [
+    2.5,
+    4.4,
+    4.9,
+    7.8
+   ]
+  },
+  {
+   "id": "G06",
+   "name": "Hall",
+   "type": "circulation",
+   "level": "L0",
+   "rect": [
+    4.9,
+    4.4,
+    7.3,
+    7.8
+   ]
+  },
+  {
+   "id": "G07",
+   "name": "Study",
+   "type": "study",
+   "level": "L0",
+   "rect": [
+    7.3,
+    4.4,
+    12.0,
+    7.8
+   ]
+  },
+  {
+   "id": "G08",
+   "name": "Courtyard",
+   "type": "courtyard",
+   "level": "L0",
+   "rect": [
+    0.2,
+    8.0,
+    12.0,
+    14.5
+   ]
+  },
+  {
+   "id": "G09",
+   "name": "Living room",
+   "type": "living",
+   "level": "L0",
+   "rect": [
+    0.2,
+    14.7,
+    7.3,
+    19.3
+   ]
+  },
+  {
+   "id": "G10",
+   "name": "Dining",
+   "type": "dining",
+   "level": "L0",
+   "rect": [
+    7.3,
+    14.7,
+    12.0,
+    19.3
+   ]
+  },
+  {
+   "id": "G11",
+   "name": "Kitchen",
+   "type": "kitchen",
+   "level": "L0",
+   "rect": [
+    0.2,
+    19.3,
+    6.0,
+    23.3
+   ]
+  },
+  {
+   "id": "G12",
+   "name": "Stair",
+   "type": "stair",
+   "level": "L0",
+   "rect": [
+    6.0,
+    19.3,
+    8.3,
+    23.3
+   ]
+  },
+  {
+   "id": "G13",
+   "name": "Pantry",
+   "type": "storage",
+   "level": "L0",
+   "rect": [
+    8.3,
+    19.3,
+    12.0,
+    23.3
+   ]
+  },
+  {
+   "id": "U01",
+   "name": "Parents' bedroom",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    0.2,
+    0.2,
+    6.0,
+    4.6
+   ]
+  },
+  {
+   "id": "U02",
+   "name": "Bath 1",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    6.0,
+    0.2,
+    8.0,
+    4.6
+   ]
+  },
+  {
+   "id": "U03",
+   "name": "Bedroom 2",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    8.0,
+    0.2,
+    12.0,
+    4.6
+   ]
+  },
+  {
+   "id": "U04",
+   "name": "Bath 2",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    0.2,
+    4.6,
+    3.0,
+    7.8
+   ]
+  },
+  {
+   "id": "U05",
+   "name": "Front hall",
+   "type": "circulation",
+   "level": "L1",
+   "rect": [
+    3.0,
+    4.6,
+    9.2,
+    7.8
+   ]
+  },
+  {
+   "id": "U06",
+   "name": "Bath 3",
+   "type": "bathroom",
+   "level": "L1",
+   "rect": [
+    9.2,
+    4.6,
+    12.0,
+    7.8
+   ]
+  },
+  {
+   "id": "U07",
+   "name": "Bridge",
+   "type": "circulation",
+   "level": "L1",
+   "rect": [
+    4.9,
+    8.0,
+    7.3,
+    14.5
+   ]
+  },
+  {
+   "id": "U08",
+   "name": "Bedroom 3",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    0.2,
+    14.7,
+    6.0,
+    19.3
+   ]
+  },
+  {
+   "id": "U09",
+   "name": "Back hall",
+   "type": "circulation",
+   "level": "L1",
+   "rect": [
+    6.0,
+    14.7,
+    7.3,
+    19.3
+   ]
+  },
+  {
+   "id": "U10",
+   "name": "Bedroom 4",
+   "type": "bedroom",
+   "level": "L1",
+   "rect": [
+    7.3,
+    14.7,
+    12.0,
+    19.3
+   ]
+  },
+  {
+   "id": "U11",
+   "name": "Stair",
+   "type": "stair",
+   "level": "L1",
+   "rect": [
+    6.0,
+    19.3,
+    8.3,
+    23.3
+   ]
+  },
+  {
+   "id": "U12",
+   "name": "Roof terrace west",
+   "type": "terrace",
+   "level": "L1",
+   "rect": [
+    0.2,
+    19.3,
+    6.0,
+    23.3
+   ]
+  },
+  {
+   "id": "U13",
+   "name": "Roof terrace east",
+   "type": "terrace",
+   "level": "L1",
+   "rect": [
+    8.3,
+    19.3,
+    12.0,
+    23.3
+   ]
+  }
+ ]
+}

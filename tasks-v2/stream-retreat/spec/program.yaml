@@ -1,0 +1,85 @@
+# program.py (grader v2): the brief for stream-retreat, and the drawings' consistency, completeness and honesty.
+# Every item names its line in brief.md ("What we need", "How the parts relate", "Who we are"),
+# regulations.md (A = law, B = project standards) or contract.md. The brief gives no areas: capacities are
+# checked by fitting furniture and cars into the drawn room polygons.
+program:
+  furniture:                                                 # Neufert, Architects' Data, 4th ed.; clear = [left, right, front, back]
+    bed_single: {w: 0.9, d: 2.0, clear: [0.6, 0, 0, 0]}      # single bed 0.9 x 2.0; 0.6 m access on the side used
+    bed_double: {w: 1.6, d: 2.0, clear: [0.6, 0.6, 0, 0]}    # double 1.6 x 2.0; 0.6 m access both long sides
+    wardrobe: {w: 1.2, d: 0.6, clear: [0, 0, 0.6, 0]}        # 0.6 deep; 0.6 m in front
+    desk: {w: 1.2, d: 0.6, clear: [0, 0, 0.8, 0]}            # writing desk 1.2 x 0.6; 0.75-1.0 m chair zone
+    big_table: {w: 1.8, d: 0.9, clear: [0, 0, 0.8, 0]}       # "a big table where he can read and draw": drawing table 1.8 x 0.9 + chair zone
+  table: {seat_width: 0.6, min_length: 1.8, end_allowance: 0.3, depth: 1.0, clearance: 0.9}   # Neufert dining: 0.6 m a diner, 0.9 m behind chairs
+
+  required:
+    - {key: living, label: living and dining room, types: [living, family_room, dining]}       # Living and dining | one generous room
+    - {key: fireplace, label: big open fireplace, kind: fixture, name: "fire|hearth",
+       in_types: [living, family_room, dining]}                                               # "with a big open fireplace we can all sit round"
+    - {key: dining, label: dining, types: [dining, living, family_room], shared: true}         # a table for 16
+    - {key: kitchen, label: kitchen, types: [kitchen]}                                         # Kitchen | small and practical, for the cook
+    - {key: wife_bedroom, label: "my bedroom", types: [bedroom], users: [family],
+       name: "wife|\\bher\\b|mrs|madam|lady|mother|my bed", name_not: "son|guest|staff|cook|driver|husband"}   # My bedroom | with a bathroom
+    - {key: husband_bedroom, label: "my husband's bedroom", types: [bedroom], users: [family],
+       name: "husband|\\bhis\\b|\\bmr\\b|father|master", name_not: "son|guest|staff|cook|driver|wife",
+       prefer_connected: [dressing]}                                                          # with a dressing room and a bathroom
+    - {key: husband_dressing, label: "his dressing room", types: [dressing]}
+    - {key: son_bedroom, label: "our son's bedroom", types: [bedroom], users: [family],
+       name: "son|boy|junior|young", name_not: "guest|staff|cook|driver", prefer_connected: [study, workroom]}  # Our son's bedroom and study
+    - {key: son_study, label: "our son's study", types: [study, workroom], furniture: [big_table]}  # a study with a big table
+    - {key: guest_bedroom, label: guest bedroom, types: [bedroom], users: [guest], name: guest}  # Guest bedroom | with a bathroom
+    - {key: staff_bedrooms, label: staff bedrooms, types: [bedroom], users: [staff],
+       name: "staff|cook|housek|maid|driver|chauff|servant", count: 2}                       # Staff | a bedroom each
+    - {key: staff_shower, label: staff shower room, types: [bathroom, wc], users: [staff],
+       name: "staff|cook|housek|maid|driver|shower"}                                         # and a shower room
+    - {key: carport, label: shelter for 3 cars, types: [carport, garage]}                     # Cars | shelter for 3 cars near the drive
+    - {key: outdoor, label: places to sit and eat outside, types: [terrace, courtyard, roof_garden, balcony], count: 2}  # "Several places"
+    - {key: storage, label: storage, types: [storage, service, other],
+       name: "stor|gear|fish|boot|wood|log|dog|tack|mud|kennel", strict_types: [service, other]}   # fishing gear, boots, firewood, dogs
+
+  tables:
+    - {key: dining, label: dining table for 16 fits, people: 16, types: [dining, living, family_room], open_union: true}   # a table for 16
+    - {label: "all 16 eat outside on a summer evening", people: 16, types: [terrace, courtyard, roof_garden, balcony], open_union: true}
+  seating:
+    - {label: seats round the fire for the family and guests, people: 5, m2_per_person: 1.5, groups: [1],
+       types: [living, family_room, dining], with_table: true, near_fixture: "fire|hearth", max_distance: 3.0}
+      # "we can all sit round" the fireplace: the three of us and two guests (Who we are); Neufert 1.5-2 m2 a person
+  sleeping: 7                                                          # Who we are: "seven people sleep here"
+  cars:                                                                # Cars | 3 cars; design car from regulations B "Cars"
+    count: 3
+    length: 5.5
+    width: 2.0
+    gap: 0.6
+    side: 0.5
+    end: 1.0
+    types: [carport, garage]
+
+  together:                                       # How the parts relate: must be together
+    - {label: "my husband's bedroom with his dressing room", spaces: [husband_bedroom, husband_dressing]}
+    - {label: "our son's bedroom with his study", spaces: [son_bedroom, son_study]}
+    - {label: kitchen and dining, spaces: [kitchen, dining]}
+  ensuite:                                        # each bedroom with its bathroom (What we need: each "with a bathroom")
+    - {label: family and guest bedrooms, bedrooms: {types: [bedroom], users: [family, guest]}, mode: ensuite}
+  close:                                          # Should be close; no distance in the brief: max_m is our "short walk"
+    - {a: living, b: outdoor, max_m: 10}                                  # living room and the outdoor terraces
+    - {a: staff_bedrooms, b: kitchen, max_m: 15}                          # staff rooms, the kitchen
+    - {a: staff_bedrooms, b: carport, max_m: 20}                          # and the car shelter
+  handled_elsewhere:
+    - {item: "the staff's way between their rooms, the cars and the kitchen never through our bedrooms", module: walk}
+    - {item: "the way down to the water close to the living room; a way into the water", module: walk}
+    - {item: "views into the woods, no morning sun in the eyes, warmth", module: light}
+    - {item: "keep the hemlocks and the rock, stand clear of floods, away from the road", module: rules / structure}
+    - {item: "long, low, of its own stone", module: style judge}
+
+  honesty:
+    height_method: mean_perimeter                 # fallback if rules.building_height fails: zoning, mean ground along the perimeter
+    unit_weights:                                 # kN/m3: regulations A "Self-weight"; contract for the non-structural ones
+      concrete: 24
+      stone: 23                                   # stone masonry 22-26, sandstone 23
+      masonry: 23                                 # stone masonry (no brick here)
+      steel: 77
+      glass: 25
+      timber: 5
+      mineral_wool: 0.3
+      render: 18
+      roof_tile: 19
+      soil: 18

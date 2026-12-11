@@ -1,0 +1,18 @@
+task: stream-house
+height_datum: 0.0
+max_height_m: 12.0
+levels: [2, 3]
+net_floor_area_m2: [230, 420]
+program:
+  - {type: living, count: 1, min_area: 60}
+  - {type: dining, count: 1, min_area: 14}
+  - {type: kitchen, count: 1, min_area: 9}
+  - {type: bedroom, count: 3, min_area: 12}
+  - {type: bathroom, count: 3, min_area: 4}
+  - {type: study, count: 1, min_area: 8}
+  - {type: terrace, count: 3, min_area: 15}
+checks:
+  - {kind: spaces_within_zone, label: "enclosed rooms stand on the buildable rock ledge", types: enclosed, zone: buildable}
+  - {kind: no_geometry_in_zone_below, label: "no columns or walls down into the stream", zone: stream, z_below: -0.5}
+  - {kind: overlap_area_with_zone, label: "terraces cantilever over the stream (>= 40 m2)", types: [terrace], zone: stream, min_area: 40}
+  - {kind: level_elevation, label: "lowest floor sits on the ledge (0 to 2 m)", level: "#0", min: 0.0, max: 2.0}

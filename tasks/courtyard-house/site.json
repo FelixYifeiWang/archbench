@@ -1,0 +1,13 @@
+{
+  "name": "Narrow urban lot",
+  "units": "m",
+  "crs": "local site grid: x = east, y = north, z = elevation; the lot is flat at z = 0, the street runs along y = 0",
+  "boundary": [[0, 0], [12.2, 0], [12.2, 25.7], [0, 25.7]],
+  "zones": {
+    "buildable": [[0, 0], [12.2, 0], [12.2, 24.2], [0, 24.2]]
+  },
+  "terrain": [{"zone": "whole lot", "z": 0.0}],
+  "access": {"point": [6.1, 0], "note": "street frontage along the south edge (y = 0); neighbours build right up to the east and west boundaries"},
+  "views": "no views worth having; neighbours on both sides; the house must make its own outlook",
+  "north": [0, 1]
+}

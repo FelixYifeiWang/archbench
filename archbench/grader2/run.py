@@ -1,0 +1,296 @@
+"""Grade one submission with every grader module and write report.json and reward.json.
+
+    python3 -m grader2.run --spec spec.yaml --site site.json --output /app/output \
+        --report report.json --reward reward.json [--style style.json]
+
+Grader v3.1 reads the result like a plan review and reports two numbers, as Agents' Last Exam does
+(IMPLEMENTATION_PLAN.md Stage 13):
+
+- Every check has a severity: life-safety (structure, falls, escape), code (the rest of the regulations), brief
+  (what the clients asked for), drawings (consistency and completeness), honesty, inconclusive (the check could
+  not decide; left out), or info (not scored).
+- A life-safety or code check passes only when the requirement is fully met (the module's `passed`, else a score of
+  1): the worst room, member or step governs, as in a real review.
+- Pass: the permit is granted, i.e. no life-safety check fails and at most `max_conditions` code checks fail
+  (verdict "approved" or "conditions"; "rejected" otherwise).
+- Score in [0, 1]: a weighted checklist. Each category is the weighted mean of its checks (life-safety and code
+  checks count 1 or 0; brief and drawings checks keep their own 0..1 score), and the categories are weighted
+  life-safety 0.40, code 0.20, brief 0.30, drawings 0.10 (spec scoring.category_weights). Capped at 0.5 when
+  fewer than 80% of the claims are within tolerance; 0 when the deliverables are missing (the gate).
+- The LLM style judge is reported beside the score, never inside it.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+if __package__ in (None, ""):  # run as a script (python3 -I .../grader2/run.py): import the package by path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    importlib.import_module(Path(__file__).resolve().parent.name)
+    __package__ = Path(__file__).resolve().parent.name
+
+from .model import Check, clamp01, load_submission  # noqa: E402
+
+MODULES = ("program", "walk", "light", "structure", "rules", "vehicle")
+DEFAULT_WEIGHTS = {"walk": 0.16, "light": 0.13, "structure": 0.16, "rules": 0.12, "program": 0.18,
+                   "vehicle": 0.05, "drawings": 0.12}
+DEFAULT_STYLE_WEIGHT = 0.08
+HONESTY_MIN, HONESTY_CAP = 0.80, 0.50
+GROUP_OF = {"consistency": "drawings", "completeness": "drawings"}
+
+
+def load_spec(path: Path) -> dict:
+    import yaml
+
+    path = Path(path)
+    if path.is_dir():
+        spec: dict = {}
+        for f in sorted(path.glob("*.yaml")):
+            part = yaml.safe_load(f.read_text()) or {}
+            for k, v in part.items():
+                if isinstance(v, dict) and isinstance(spec.get(k), dict):
+                    spec[k].update(v)
+                else:
+                    spec[k] = v
+        return spec
+    return yaml.safe_load(path.read_text()) or {}
+
+
+def _group(c: Check) -> str:
+    return GROUP_OF.get(c.group, c.group)
+
+
+def _mean(checks: list) -> float | None:
+    w = sum(c.weight for c in checks)
+    return sum(clamp01(c.score) * c.weight for c in checks) / w if w > 0 else None
+
+
+def _find(checks: list, prefix: str) -> float | None:
+    for c in checks:
+        if c.name.lower().startswith(prefix):
+            return clamp01(c.score)
+    return None
+
+
+LIFE_SAFETY = {
+    "walk": ("stairs", "guards at drops", "egress"),
+    "light": ("escape windows", "low sill guards"),
+    "structure": ("load path", "bending strength", "shear and punching", "columns and walls", "bearing pressure",
+                  "cantilevers backed", "lateral system", "no soft storey", "floor diaphragms", "wind overturning",
+                  "floors above the flood", "nothing heavy near the cliff"),
+}
+BANDS = {"rejected": (0.0, 0.3), "conditions": (0.3, 0.3), "approved": (0.6, 0.4)}   # v3.0, kept for reference
+CATEGORY_WEIGHTS = {"life-safety": 0.40, "code": 0.20, "brief": 0.30, "drawings": 0.10}
+
+
+def severity(c: Check) -> str:
+    """The check's severity: its module's, or from the table and its source."""
+    if c.weight <= 0 or "(informative)" in c.name:
+        return "info"
+    if c.name.endswith("module failed to run"):
+        return "error"
+    if c.group == "honesty":
+        return "honesty"
+    if c.group in ("consistency", "completeness"):
+        return "drawings"
+    if c.severity:
+        return c.severity
+    n = c.name.lower()
+    if any(n.startswith(k) for k in LIFE_SAFETY.get(c.group, ())):
+        return "life-safety"
+    src = (c.source or "").lower()
+    if src.startswith("regulations") or (src == "site" and c.group in ("rules", "structure")):
+        return "code"
+    return "brief"
+
+
+def passed(c: Check) -> bool:
+    return bool(c.passed) if c.passed is not None else clamp01(c.score) >= 0.999
+
+
+def review(checks: list, max_conditions: int = 3) -> dict:
+    """Verdict and comments, as a plan review letter."""
+    comments = []
+    n_fail = {"life-safety": 0, "code": 0}
+    for c in checks:
+        sev = severity(c)
+        if sev in n_fail and not passed(c):
+            n_fail[sev] += 1
+            comments.append({"severity": sev, "group": c.group, "clause": c.name, "source": c.source,
+                             "text": c.detail[:400]})
+        elif sev == "inconclusive":
+            comments.append({"severity": "inconclusive", "group": c.group, "clause": c.name, "source": c.source,
+                             "text": "not verified (the check could not decide): " + c.detail[:300]})
+        elif sev == "brief" and clamp01(c.score) < 0.7:
+            comments.append({"severity": "brief", "group": c.group, "clause": c.name, "source": c.source,
+                             "text": c.detail[:300]})
+    order = {"life-safety": 0, "code": 1, "inconclusive": 2, "brief": 3}
+    comments.sort(key=lambda d: order[d["severity"]])
+    if n_fail["life-safety"] or n_fail["code"] > max_conditions:
+        verdict = "rejected"
+    elif n_fail["code"]:
+        verdict = "conditions"
+    else:
+        verdict = "approved"
+    return {"verdict": verdict, "life_safety_failed": n_fail["life-safety"], "code_failed": n_fail["code"],
+            "comments": comments}
+
+
+def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS) -> tuple[float, dict, dict]:
+    """The weighted checklist: (score, category means, category weights used). Life-safety and code checks
+    count 1 or 0 (passed or not); brief and drawings checks keep their own score; inconclusive, honesty and
+    info checks are left out. A category with no checks drops out and the others are renormalised."""
+    sev = {id(c): severity(c) for c in checks}
+
+    def share(cat):
+        cs = [c for c in checks if sev[id(c)] == cat]
+        w = sum(c.weight for c in cs)
+        return sum(c.weight for c in cs if passed(c)) / w if w > 0 else None
+
+    cats = {"life-safety": share("life-safety"), "code": share("code"),
+            "brief": _mean([c for c in checks if sev[id(c)] == "brief"]),
+            "drawings": _mean([c for c in checks if sev[id(c)] == "drawings"])}
+    used = {k: w for k, w in weights.items() if cats.get(k) is not None and w > 0}
+    score = sum(w * cats[k] for k, w in used.items()) / sum(used.values()) if used else 0.0
+    return score, cats, used
+
+
+def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MODULES) -> dict:
+    t0 = time.time()
+    sub = load_submission(out_dir, site)
+    report: dict = {"task": spec.get("task"), "grader": "archbench-grader2", "errors": list(sub.errors),
+                    "timings_s": {}, "checks": []}
+    n_el = len(sub.elements)
+    gate_ok = sub.design is not None and n_el > 0 and bool(sub.plans)
+    report["gate"] = {"passed": gate_ok, "reason": "" if gate_ok else
+                      "need a readable design.json, model.glb with elements, and at least one level plan"}
+    report["grader_version"] = "3.1"
+    report["up_axis"] = sub.up_axis_note
+    if not gate_ok:
+        report.update(score=0.0, score_measured=0.0, components={})
+        return report
+
+    checks: list[Check] = []
+    for name in modules:
+        t = time.time()
+        try:
+            mod = importlib.import_module(f".{name}", __package__)
+            got = mod.run(sub, site, spec)
+            checks += [c for c in got if isinstance(c, Check)]
+        except Exception as exc:  # a module must not take the whole grade down
+            report["errors"].append(f"module {name}: {type(exc).__name__}: {exc}"[:400] + " | "
+                                    + traceback.format_exc(limit=2)[-300:])
+            checks.append(Check(f"{name}: module failed to run", name, 0.0, str(exc)[:200]))
+        report["timings_s"][name] = round(time.time() - t, 1)
+
+    scoring = spec.get("scoring", {}) or {}
+    weights = dict(DEFAULT_WEIGHTS, **(scoring.get("weights") or {}))
+    groups = {}
+    for c in checks:
+        groups.setdefault(_group(c), []).append(c)
+    honesty_checks = groups.pop("honesty", [])
+    comp: dict[str, float] = {}
+    for g, cs in groups.items():
+        m = _mean(cs)
+        if m is not None:
+            comp[g] = m
+    used = {g: w for g, w in weights.items() if g in comp}
+    measured = sum(w * comp[g] for g, w in used.items()) / sum(used.values()) if used else 0.0
+
+    reach = _find(groups.get("walk", []), "reach on foot")
+    carried = _find(groups.get("structure", []), "load path")
+    c = float(scoring.get("core_weight", 0.5))
+    core = (1 - c) + c * (reach if reach is not None else 0.0) * (carried if carried is not None else 0.0)
+
+    honesty = _mean(honesty_checks) or 0.0
+    cap = 1.0 if honesty >= HONESTY_MIN else HONESTY_CAP
+
+    style_score = None
+    if style and isinstance(style.get("score"), (int, float)):
+        style_score = clamp01(style["score"])
+    sw = float(scoring.get("style_weight", DEFAULT_STYLE_WEIGHT))
+    blended = measured if style_score is None else (1 - sw) * measured + sw * style_score
+
+    # ---- v3.1: plan review (pass) and weighted checklist (score)
+    rv = review(checks, int(scoring.get("max_conditions", 3)))
+    sev = {id(c): severity(c) for c in checks}
+    cw = dict(CATEGORY_WEIGHTS, **(scoring.get("category_weights") or {}))
+    checklist, cats, used_c = checklist_score(checks, cw)
+    v31 = min(cap, checklist)
+
+    # v3.0 banded score, for comparison only
+    reg = [c for c in checks if sev[id(c)] in ("life-safety", "code")]
+    wreg = sum(c.weight for c in reg)
+    comp_share = sum(c.weight for c in reg if passed(c)) / wreg if wreg > 0 else 1.0
+    brief, draw = cats["brief"], cats["drawings"]
+    q_meas = 0.5 * comp_share + 0.5 * (brief if brief is not None else comp_share)
+    q = q_meas if style_score is None else (1 - sw) * q_meas + sw * style_score
+    lo, width = BANDS[rv["verdict"]]
+    banded = min(cap, lo + width * q * (0.75 + 0.25 * (draw if draw is not None else 0.0)))
+
+    rv.update(passed=rv["verdict"] != "rejected", quality=round(q, 4), regulations_passed=round(comp_share, 4),
+              categories={k: None if v is None else round(v, 4) for k, v in cats.items()},
+              brief=None if brief is None else round(brief, 4), drawings=None if draw is None else round(draw, 4))
+    report.update(
+        score=round(v31, 4),
+        score_measured=round(v31, 4),
+        passed=rv["passed"],
+        score_banded=round(banded, 4),
+        score_v2=round(min(cap, core * blended), 4),
+        review=rv,
+        category_weights=used_c,
+        style=None if style_score is None else round(style_score, 4),
+        components={**{g: round(v, 4) for g, v in comp.items()},
+                    "honesty": round(honesty, 4), "core": round(core, 4),
+                    **({"style": round(style_score, 4)} if style_score is not None else {})},
+        core={"reach": reach, "carried": carried, "weight": c},
+        honesty_cap_applied=cap < 1.0,
+        weights=used,
+        checks=[dict(ch.as_dict(), severity=sev[id(ch)], passed=passed(ch)) for ch in checks],
+        counts={"elements": n_el, "spaces": len(sub.spaces), "levels": len(sub.levels),
+                "plans": len(sub.plans), "sections": len(sub.sections), "not_solid": len(sub.not_solid)},
+    )
+    report["timings_s"]["total"] = round(time.time() - t0, 1)
+    return report
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--spec", required=True)
+    ap.add_argument("--site", required=True)
+    ap.add_argument("--output", required=True)
+    ap.add_argument("--report", required=True)
+    ap.add_argument("--reward")
+    ap.add_argument("--style", help="style.json from the LLM judge (optional)")
+    ap.add_argument("--modules", default=",".join(MODULES))
+    a = ap.parse_args()
+    try:
+        from .site import Site
+
+        spec = load_spec(Path(a.spec))
+        site = Site.load(Path(a.site))
+        style = json.loads(Path(a.style).read_text()) if a.style and Path(a.style).exists() else None
+        report = grade(spec, site, Path(a.output), style, tuple(m for m in a.modules.split(",") if m))
+    except Exception as exc:  # never leave Harbor without a reward
+        report = {"score": 0.0, "score_measured": 0.0, "components": {}, "checks": [],
+                  "errors": [f"grader crashed: {type(exc).__name__}: {exc}", traceback.format_exc()[-1500:]]}
+    Path(a.report).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.report).write_text(json.dumps(report, indent=1))
+    if a.reward:
+        rw = {"reward": float(report["score"]), "measured": float(report.get("score_measured", report["score"]))}
+        if report.get("review"):
+            rw["passed"] = float(bool(report["review"].get("passed")))
+            rw["approved"] = float(report["review"]["verdict"] == "approved")
+        rw.update({k: float(v) for k, v in (report.get("components") or {}).items()})
+        Path(a.reward).write_text(json.dumps(rw))
+    print(json.dumps({"score": report["score"], "components": report.get("components"),
+                      "errors": (report.get("errors") or [])[:3]}))
+
+
+if __name__ == "__main__":
+    main()
