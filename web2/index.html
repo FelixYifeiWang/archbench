@@ -489,7 +489,9 @@ async function sheet(id) {
   await loadImgs(t.task);
   if (CUR !== t) return;
   $('#dtitle').textContent = `${short(t.name)} · ${D.tasks[t.task]?.title || t.task}`;
-  const lost = (t.checks || []).filter(c => typeof c.score === 'number').sort((a, b) => a.score - b.score).slice(0, 10);
+  // info checks never move the score: they are notes for the reviewer, kept apart from where it lost points
+  const lost = (t.checks || []).filter(c => typeof c.score === 'number' && c.severity !== 'info').sort((a, b) => a.score - b.score).slice(0, 10);
+  const info = (t.checks || []).filter(c => c.severity === 'info' && typeof c.score === 'number' && c.score < 1 && c.detail).sort((a, b) => a.score - b.score);
   const notes = Object.entries(t.style?.notes || {}).filter(([, v]) => v);
   const ix = GLB?.trials?.[t.id];
   $('#sheet').innerHTML = `<p class="sline">Score <b class="n" style="color:var(--ink)">${pct(t.score)}</b> / 100${typeof t.style?.score === 'number' ? ` · style ${pct(t.style.score)} <span class="mute">(LLM judges, not scored)</span>` : ''} · ${esc(t.stop_reason || '')} after ${esc(t.turns ?? '–')} turns · ${money(t.cost_usd)}${t.duration_s ? ' · ' + Math.round(t.duration_s / 60) + ' min' : ''}</p>
@@ -498,6 +500,7 @@ async function sheet(id) {
     ${catBars(k => t.review?.categories?.[k])}
     ${judged(t).length ? `<h4>What the style judges saw</h4><p class="key">Drawn by the grader for the two style judges: coloured by material, without the surroundings, so they look unlike the 3D view.</p><div class="imgs">${judged(t).map(f => `<img loading="lazy" alt="${esc(f)}" src="${esc(img(t, f))}">`).join('')}</div>` : ''}
     ${lost.length ? `<h4>Where it lost most</h4><div class="scroll"><table class="stack"><thead><tr><th>Check</th><th class="r">Score</th><th>Detail</th></tr></thead><tbody>${lost.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${pct(c.score)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${info.length ? `<details class="more-cmts"><summary>Not scored: ${info.length} note${info.length > 1 ? 's' : ''} for the reviewer</summary><div class="scroll"><table class="stack"><thead><tr><th>Note</th><th>Detail</th></tr></thead><tbody>${info.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
     ${notes.length ? `<h4>Style judges</h4>${notes.map(([j, v]) => `<p><b>${esc(j.split('/')[1] || j)}</b>: ${esc(v)}</p>`).join('')}` : ''}`;
   const pic = poster(t);
   $('#poster').hidden = !pic; $('#poster').classList.toggle('p3d', pic === POSTER3D);
