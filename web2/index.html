@@ -49,6 +49,7 @@ code{font-size:.92em;overflow-wrap:anywhere}
 .intro{padding-top:clamp(22px,3.5vw,40px);padding-bottom:6px}
 .lede{font-size:17px;color:var(--mute);margin:10px 0 0;max-width:64ch}
 .tally{font-size:17px;margin:10px 0 0;max-width:64ch}.tally b{font-weight:700}
+.rules-notice{font-size:15px;margin:16px 0;padding:12px 16px;border-left:3px solid var(--ink);background:var(--soft);max-width:76ch}
 section{padding:clamp(26px,4vw,48px) 0}
 .sh{display:flex;justify-content:space-between;align-items:baseline;gap:6px 24px;flex-wrap:wrap;border-top:2px solid var(--ink);padding-top:12px;margin-bottom:10px}
 .sh p{margin:0;color:var(--mute);font-size:15px}
@@ -184,6 +185,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
  <h1>AI models design a house</h1>
  <p class="lede">Each model gets a client's brief, a site survey and the local rules, and delivers the house as a 3D model with plans and sections. A deterministic grader reviews it as a building permit would.</p>
  <p class="tally" id="tally" hidden></p>
+ <p class="rules-notice"><b>Drawing and life-safety rule revision, 11 December 2026.</b> The revised rules are documented below. Grader implementation and regrading are pending; the displayed scores and verdicts use the original grader. <a href="#updated-metrics">Read the revised rules</a>.</p>
 </div>
 
 <section id="board"><div class="wrap">
@@ -212,7 +214,34 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 
 <section id="method"><div class="wrap">
  <div class="sh"><h2>Method</h2></div>
- <details><summary>How a design is scored</summary><div class="doc">
+ <details id="updated-metrics" open><summary>Revised drawing and life-safety rules</summary><div class="doc">
+  <p><b>Specification revision: 11 December 2026.</b> These rules define the next evaluation update. They have not yet been implemented in the grader or applied to the published results. Code and brief metrics and the overall category weights remain unchanged.</p>
+  <h4>Drawing: completeness, meaning and accuracy</h4>
+  <p>Drawing remains 10% of the total score. Each metric below is scored from 0 to 1; its weight is a share of the Drawing category.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Metric</th><th>Weight</th><th>How it is measured</th></tr></thead><tbody>
+   <tr><td>Spatial Information Completeness</td><td>20%</td><td>One correctly identified plan per floor; coverage of required walls, columns, openings, stairs and fixed fixtures. Room labels do not replace geometry. Required content comes from the brief, declared design and model together.</td></tr>
+   <tr><td>Cut and Projection Semantics</td><td>20%</td><td>Compare cut, visible and overhead/hidden elements with their line weights, fills, hatches and line types. Cut entities must be distinguishable from projected entities. Equivalent conventions are accepted; black fill is optional and bold lines do not automatically mean load-bearing structure.</td></tr>
+   <tr><td>Geometric Fidelity</td><td>20%</td><td>Compare model-derived cuts with drawing boundaries, wall thicknesses, column sizes, opening widths and positions. Measure precision/recall and dimensional error with declared scale-dependent tolerances. Wall-face separation measures thickness; stroke width expresses graphic hierarchy.</td></tr>
+   <tr><td>Architectural Symbol Correctness</td><td>15%</td><td>Check coverage and geometric correctness of door swings, glazing, stair treads and direction arrows, ramps and guards. A named layer or symbol alone does not prove that the opening or route exists.</td></tr>
+   <tr><td>Cross-View Consistency</td><td>15%</td><td>Check room identities, section cut locations, floor elevations, slabs, roofs, ground and foundations across plans, sections, model and design.json. Sections must correspond to their declared cut locations.</td></tr>
+   <tr><td>Annotation and Legibility</td><td>10%</td><td>Check labels, dimensions, levels, scales and section references for correctness, completeness, text overlap and obstruction of essential geometry. Assess readability at the specified output scale using the source and submitted drawing, not a website thumbnail.</td></tr>
+  </tbody></table></div>
+  <p>An element missing from both model and drawing cannot receive consistency credit. Missing required content scores zero; unavailable measurement evidence is marked <b>not verified</b>. A complete revised Drawing score requires all six metrics to be implemented and assessed.</p>
+  <h4>Life safety: verify the rule for this project first</h4>
+  <p>A life-safety requirement can affect the result only when its authoritative source, current edition and amendments, jurisdiction, building use, scope, exceptions and required site inputs match the project. The brief itself is not independent evidence that a soil, flood or hazard value is true.</p>
+  <ul><li><b>Keep</b> sourced, applicable clauses with precise native-unit thresholds and validated measurement methods.</li>
+   <li><b>Do not import</b> another project's thresholds. Establish the destination project's own requirements.</li>
+   <li><b>Exclude unsupported values</b> from life-safety scoring, retaining the diagnostic and reason. Soil limits, flood elevations and wind/seismic/snow inputs require location-matched evidence.</li>
+   <li><b>Separate client constraints</b> from independently verified legal or safety requirements. The Stream brief's 1.5× cantilever backspan is a project constraint, not a universal structural rule.</li></ul>
+  <div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Rule basis</th><th>Exclude until verified</th></tr></thead><tbody>
+   <tr><td>City lot · Bandung</td><td>Applicable SNI and current local requirements. Unsourced Part B stair/guard thresholds remain project requirements.</td><td>Estimated soil capacities, exact seismic site class/spectra, street flood levels, and fixed structural proxies without a verified clause and method. Do not import French or Pennsylvania thresholds.</td></tr>
+   <tr><td>Meadow · Poissy</td><td>Sourced French residential requirements with their exceptions; verify the current technical-standard edition. Unsourced Part B stair/ramp limits remain project requirements.</td><td>Estimated borehole/soil values, wind/snow inputs, parcel hazard exemptions and unverified detailed guard clauses. Do not import Bandung earthquake or Pennsylvania escape-window rules.</td></tr>
+   <tr><td>Stream · Pennsylvania</td><td>Pennsylvania-adopted 2021 IRC and state amendments; preserve stair, guard and egress exceptions and permitted emergency escape alternatives.</td><td>Estimated or conflicting soil values, flood elevations/freeboard, unsupported hazard inputs and cliff restrictions. The 1.5× backspan remains a separate client constraint.</td></tr>
+  </tbody></table></div>
+  <p>Outcomes are <b>pass</b>, <b>fail</b>, <b>not verified</b> or <b>not applicable</b>. A verified life-safety failure rejects the design under that requirement. Missing essential evidence prevents an overall safety pass; removing an unsupported check cannot create a pass or improve a ranking through reduced verification coverage. Not applicable requires evidence of an exemption.</p>
+  <p>See the <a href="evaluation-rules.json">machine-readable rule specification</a> and <a href="https://github.com/FelixYifeiWang/archbench/blob/main/tasks-v2/PROVENANCE.md">task provenance</a>. Structural model assumptions and measurement implementations need validation in addition to source verification. Published results remain associated with their original grader version until an explicit regrade.</p>
+ </div></details>
+ <details><summary>How the published results were scored</summary><div class="doc">
   <p>The score is measured, not judged. A design must first pass a gate: a readable <code>design.json</code>, a 3D model with elements, and at least one floor plan. Then six modules measure it:</p>
   <ul><li><b>Walk</b>: a walking simulation on the 3D model. Can a person get from the site access to every room through real door openings and real stairs? Stairs are measured step by step; every edge with a drop is checked for a guard.</li>
   <li><b>Light</b>: ceiling height, roof cover, daylight factor under an overcast sky, sun hours, views and privacy, by ray tracing.</li>

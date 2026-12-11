@@ -16,6 +16,7 @@ def build(web: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "data" / "glb").mkdir(parents=True, exist_ok=True)
     shutil.copy2(web / "index.html", out / "index.html")
+    shutil.copy2(web / "evaluation-rules.json", out / "evaluation-rules.json")
     results = json.loads((web / "data" / "results.json").read_text())
     shutil.copy2(web / "data" / "results.json", out / "data" / "results.json")
     for pack in sorted((web / "data").glob("img-*.json")):

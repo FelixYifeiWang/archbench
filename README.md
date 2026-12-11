@@ -35,6 +35,21 @@ modules (`archbench/grader2/`, see its README):
 
 ## Tasks
 
+### Drawing and life-safety rule revision
+
+The [dated rule specification](web2/evaluation-rules.json) adds six Drawing metrics:
+spatial information completeness (20%), cut/projection semantics (20%), geometric fidelity (20%),
+architectural symbol correctness (15%), cross-view consistency (15%), and annotation/legibility (10%).
+These percentages are internal to Drawing, which remains 10% of the total score.
+
+Life-safety requirements must pass a project-specific source and applicability gate before scoring.
+Unsupported soil, flood and hazard inputs are excluded until verified; client-added constraints remain
+separate project requirements. Missing essential evidence is not a safety pass. Code and brief metrics
+and category weights are unchanged.
+
+This is a **specification revision awaiting grader implementation and regrading**. The results page
+labels that status explicitly; existing scores and verdicts still use their original grader version.
+
 `tasks-v2/` holds three briefs, each on a real site with its local rules:
 
 | Task | Site | Rules |
