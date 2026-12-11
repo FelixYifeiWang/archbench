@@ -107,6 +107,13 @@ def test_study_with_a_door_a_window_and_room_for_a_bed_is_a_sleeping_room(tmp_pa
     assert esc.score < 0.5 and "S02 (study, usable as a bedroom)" in esc.detail, esc.detail
 
 
+def test_escape_text_names_the_rooms_that_fall_short_first(tmp_path):
+    """The text is cut after six rooms, so a short one must never sit behind those that pass."""
+    chk = {"escape_windows": {"types": ["hall"], "potential_bedrooms": True}}
+    esc = grade(tmp_path / "a", _hall_and("study", [SMALL]), chk, doors=DOOR)["escape_windows"]
+    assert esc.detail.index("S02") < esc.detail.index("H1"), esc.detail
+
+
 def test_sleeping_room_rules_cover_labelled_bedrooms_unless_asked(tmp_path):
     esc = grade(tmp_path / "a", _hall_and("study", [SMALL]), {"escape_windows": {}}, doors=DOOR)["escape_windows"]
     assert esc.score == 1.0 and "no sleeping rooms" in esc.detail, esc.detail

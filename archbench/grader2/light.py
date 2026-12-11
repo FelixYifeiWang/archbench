@@ -1443,9 +1443,10 @@ def check_escape_windows(ctx, p):
                 best = s
                 bdesc = f"{ctx.scene.ids[e]}: open {area:.2f} m2, {W:.2f} x {H:.2f} m x {o:g}, sill {sill:.2f}"
         rows.append((r, best))
-        notes.append(f"{r.id} ({r.type}, usable as a bedroom) {bdesc}" if r in usable else f"{r.id} {bdesc}")
+        notes.append((best, f"{r.id} ({r.type}, usable as a bedroom) {bdesc}" if r in usable else f"{r.id} {bdesc}"))
+    notes = [t for _, t in sorted(notes, key=lambda x: x[0])]     # the rooms that fall short first
     det = (f"best glazing per sleeping room against {A} m2 ({Ag} at ground), {Hn} m high, {Wn} m wide, sill <= {Sn} m: "
-           + "; ".join(notes[:6]) + _undrawn_note(miss))
+           + "; ".join(notes[:6]) + (f"; and {len(notes) - 6} more" if len(notes) > 6 else "") + _undrawn_note(miss))
     return _mean(rows, miss, by_area=False), float(np.mean([s for _, s in rows])) if rows else 0.0, det
 
 
