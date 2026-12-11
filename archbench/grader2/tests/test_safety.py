@@ -168,3 +168,12 @@ def test_teammate_lists_are_followed():
     assert meadow["Wind overturning and sliding"] == stream["Wind overturning and sliding"] == "exclude"
     assert stream["Cantilevers backed"] == "project" and stream["Nothing heavy near the cliff"] == "exclude"
     assert stream["Stairs"] == stream["Guards at drops"] == stream["Egress"] == stream["escape windows"] == "keep"
+
+
+def test_a_requirement_the_project_does_not_have_is_not_applicable_and_blocks_nothing():
+    na = ls("Cantilevers backed by the floor behind them", weight=0.0,
+            detail="not applicable: no backspan rule in this task's regulations")
+    table = {"safety": {"requirements": [{"check": "Load path to the ground", "disposition": "keep"}]}}
+    _, rv, _, _ = graded([ls("Load path to the ground"), na, code(), brief()], spec=table)
+    assert na.outcome == "NOT_APPLICABLE" and na.severity == "not-applicable"
+    assert rv["verdict"] == "approved"

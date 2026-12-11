@@ -94,8 +94,13 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
         if not is_life_safety(c, base):
             continue
         rule = find(table, c.name)
-        disp = str(rule.get("disposition", "exclude")).lower() if rule else "exclude"
         raw = raw_outcome(c, n_spaces)
+        if rule is None and raw == "NOT_APPLICABLE":   # the project's rules have no such requirement: nothing to admit
+            c.outcome, c.severity, c.disposition = raw, "not-applicable", "keep"
+            c.admission = {"reason": "no such requirement in this project's rules"}
+            rows.append(c)
+            continue
+        disp = str(rule.get("disposition", "exclude")).lower() if rule else "exclude"
         c.disposition, c.admission = disp, _admission(rule)
         if disp == "project":
             c.outcome, c.severity = raw, "project"
