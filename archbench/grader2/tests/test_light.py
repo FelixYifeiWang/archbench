@@ -126,6 +126,17 @@ def test_a_room_without_a_window_or_a_door_is_no_bedroom(tmp_path, wins, doors):
     assert esc.score == 1.0, esc.detail
 
 
+def test_a_room_lit_only_by_a_rooflight_is_no_bedroom(tmp_path):
+    import trimesh
+
+    sky = trimesh.creation.box(extents=(1.6, 0.6, 0.04))
+    sky.apply_translation((25.2, 22.0, 0.3 + 2.7 + 0.27))
+    chk = {"escape_windows": {"potential_bedrooms": True}}
+    esc = grade(tmp_path / "a", _hall_and("study", []), chk, doors=DOOR, roof=False,
+                extras=[("SKY", "glazing", sky, {"glass": "double", "openable": 0.8})])["escape_windows"]
+    assert esc.score == 1.0 and "no sleeping rooms" in esc.detail, esc.detail
+
+
 def test_a_room_walked_through_to_reach_another_is_no_bedroom(tmp_path):
     inner = RoomBox("S03", "storage", 27.4, 20.0, 30.0, 24.0)
     doors = {"L0": DOOR["L0"] + [[(26.9, 22.0), (27.5, 22.0)]]}
@@ -140,7 +151,7 @@ def test_room_labels_are_read_against_the_rooms(tmp_path):
     dark = grade(tmp_path / "b", _hall_and("bedroom", []), chk, doors=DOOR)["room_labels"]
     good = grade(tmp_path / "c", _hall_and("bedroom", [SMALL]), chk, doors=DOOR)["room_labels"]
     assert "S02 study can be used as a bedroom" in study.detail and study.value == 1, study.detail
-    assert "S02 labelled bedroom: no exterior window" in dark.detail and dark.value == 1, dark.detail
+    assert "S02 labelled bedroom: no window in a wall" in dark.detail and dark.value == 1, dark.detail
     assert good.value == 0 and good.score == 1.0, good.detail
 
 

@@ -523,7 +523,7 @@ class Ctx:
         return any(not nx.has_path(rest, nb[0], b) for b in nb[1:])
 
     def bedroom_features(self, room) -> dict:
-        """doors and open sides to other rooms, an exterior window, room for a single bed, walked through."""
+        """doors and open sides to other rooms, a window in a wall, room for a single bed, walked through."""
         f = self._bedfeat.get(room.id)
         if f is None:
             from .program import DEFAULT_FURNITURE, Item, pack
@@ -532,14 +532,14 @@ class Ctx:
             kinds = [g.edges[room.id, n]["kind"] for n in g.neighbors(room.id)] if room.id in g else []
             b = DEFAULT_FURNITURE["bed_single"]
             bed = Item("bed_single", float(b["w"]), float(b["d"]), tuple(float(v) for v in b["clear"]))
-            f = {"doors": kinds.count("door"), "open": kinds.count("open"), "window": bool(self.windows(room)),
+            f = {"doors": kinds.count("door"), "open": kinds.count("open"), "window": bool(self.wall_windows(room)),
                  "bed": pack(room.poly, [bed])[0] == 1, "through": self._walked_through(room.id)}
             self._bedfeat[room.id] = f
         return f
 
     def potential_bedrooms(self, p) -> list:
         """Rooms not labelled bedroom that work as one: closed by doors (one or two, not a way through to
-        another room), an exterior window, room for a single bed and its access, at least min_area m2."""
+        another room), a window in a wall, room for a single bed and its access, at least min_area m2."""
         types = set(p.get("potential_types", POTENTIAL_BEDROOM_TYPES))
         a_min = float(p.get("potential_min_area_m2", 6.5))
         out = []
@@ -691,6 +691,13 @@ class Ctx:
         for i in idx:
             out.setdefault(int(self.facets.elem[i]), []).append(i)
         return {k: np.array(v) for k, v in out.items()}
+
+    def wall_windows(self, room) -> dict:
+        """The room's exterior glazing set in its walls: what one looks out of or climbs through. A rooflight
+        lights a room but does not make it one to sleep in."""
+        F = self.facets
+        return {e: idx for e, idx in self.windows(room).items()
+                if abs(_unit((F.n[idx] * F.area[idx, None]).sum(0))[2]) < 0.5}
 
     def _assign_facets(self):
         import shapely
@@ -1451,14 +1458,14 @@ def check_escape_windows(ctx, p):
 
 
 def check_room_labels(ctx, p):
-    """Informative: where a room's label and the way it is built disagree. A bedroom needs an exterior window,
+    """Informative: where a room's label and the way it is built disagree. A bedroom needs a window in a wall,
     a door and room for a bed; a study or store room with all three is read as a bedroom."""
     beds = ctx.rooms_of(types={"bedroom"}, enclosed=True)
     others = ctx.rooms_of(types=set(p.get("potential_types", POTENTIAL_BEDROOM_TYPES)), enclosed=True)
     notes = []
     for r in beds:
         f = ctx.bedroom_features(r)
-        lack = [("no exterior window", f["window"]), ("open to the next room" if f["open"] else "no door",
+        lack = [("no window in a wall", f["window"]), ("open to the next room" if f["open"] else "no door",
                                                        f["doors"] >= 1 and not f["open"]), ("no room for a bed", f["bed"])]
         lack = [w for w, ok in lack if not ok]
         if lack:
