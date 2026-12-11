@@ -11,7 +11,7 @@
   "rerun3-stream-retreat",
   "rerun4-meadow-villa"
  ],
- "generated": "2026-12-11 18:24",
+ "generated": "2026-12-11 19:50",
  "tasks": {
   "city-lot-house": {
    "id": "city-lot-house",
@@ -1576,6 +1576,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.625,
+     "severity": "info",
+     "passed": false,
+     "detail": "5 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S06 labelled bedroom: no window in a wall; S09 labelled bedroom: no window in a wall; S34 workroom can be used as a bedroom (a door, a window, a bed fits, 15.0 m2)",
+     "value": 3.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -2547,6 +2556,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "1 of 1 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -3459,6 +3477,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.9286,
+     "severity": "info",
+     "passed": false,
+     "detail": "13 of 14 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S32 study can be used as a bedroom (a door, a window, a bed fits, 19.5 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -4407,6 +4434,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no rooms drawn"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "no bedrooms or studies, workrooms, family or store rooms drawn",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -5360,6 +5396,15 @@
      "value": 8.6829
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.25,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S07 labelled bedroom: no window in a wall, open to the next room; S10 labelled bedroom: no window in a wall, open to the next room; S12 labelled bedroom: no window in a wall, open to the next room; S15 labelle",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -6298,6 +6343,15 @@
      "value": 9.2694
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; STD study can be used as a bedroom (a door, a window, a bed fits, 16.3 m2)",
+     "value": 1.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -7233,6 +7287,15 @@
      "passed": false,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 141.5 m2h over 282 m2 of floor = 0.501 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.5011
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.7778,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S20 family_room can be used as a bedroom (a door, a window, a bed fits, 16.7 m2); S21 workroom can be used as a bedroom (a door, a window, a bed fits, 18.0 m2)",
+     "value": 2.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -8210,6 +8273,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; U08 labelled bedroom: no door",
+     "value": 1.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -9148,6 +9220,15 @@
      "passed": true,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 3.1 m2h over 268 m2 of floor = 0.012 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0116
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "8 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -10121,6 +10202,15 @@
      "value": 0.2364
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S05 labelled bedroom: no window in a wall, open to the next room; S09 labelled bedroom: no window in a wall, open to the next room; S11 labelled bedroom: no window in a wall, open to the next room; S14 labelle",
+     "value": 4.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -11080,6 +11170,15 @@
      "severity": "brief",
      "passed": false,
      "detail": "no enclosed rooms drawn"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "no bedrooms or studies, workrooms, family or store rooms drawn",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -12049,6 +12148,15 @@
      "passed": false,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 89.4 m2h over 262 m2 of floor = 0.341 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.3409
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S09 labelled bedroom: no window in a wall, no door; S21 labelled bedroom: no door; S24 labelled bedroom: no door; S27 labelled bedroom: no window in a wall, no door",
+     "value": 4.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -13025,6 +13133,15 @@
      "value": 0.2983
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5714,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S04 labelled bedroom: open to the next room; S07 labelled bedroom: open to the next room; S24 workroom can be used as a bedroom (a door, a window, a bed fits, 24.5 m2)",
+     "value": 3.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -13996,6 +14113,15 @@
      "passed": true,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 0.0 m2h over 266 m2 of floor = 0.000 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.4444,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; G03 labelled bedroom: no window in a wall; G10 labelled bedroom: no window in a wall; U03 labelled bedroom: no window in a wall; U07 labelled bedroom: no window in a wall; U11 workroom can be used as a bedroom",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -15019,6 +15145,15 @@
      "value": 0.1534
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "7 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -15992,6 +16127,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S05 labelled bedroom: open to the next room; S13 labelled bedroom: no window in a wall, open to the next room; S24 labelled bedroom: open to the next room; S27 labelled bedroom: no window in a wall, open to th",
+     "value": 4.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -16956,6 +17100,15 @@
      "passed": true,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 0.0 m2h over 121 m2 of floor = 0.000 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.25,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 4 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S05 labelled bedroom: no window in a wall, no door; S06 labelled bedroom: no window in a wall, no door; S07 labelled bedroom: no window in a wall, no door",
+     "value": 3.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -18086,6 +18239,15 @@
      "value": 0.0447
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2857,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S19 labelled bedroom: no window in a wall, open to the next room; S07 labelled bedroom: no window in a wall; S09 labelled bedroom: no window in a wall, no door; S10 labelled bedroom: no window in a wall, no do",
+     "value": 5.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -19058,6 +19220,15 @@
      "value": 0.1419
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8,
+     "severity": "info",
+     "passed": false,
+     "detail": "8 of 10 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S21 workroom can be used as a bedroom (a door, a window, a bed fits, 8.9 m2); S26 family_room can be used as a bedroom (a door, a window, a bed fits, 16.0 m2)",
+     "value": 2.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -20017,6 +20188,15 @@
      "severity": "brief",
      "passed": true,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 0.0 m2h over 261 m2 of floor = 0.000 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
+     "value": 0.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "1 of 1 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
      "value": 0.0
     },
     {
@@ -20981,6 +21161,15 @@
      "passed": false,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 12.0 m2h over 230 m2 of floor = 0.052 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0522
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.375,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S_GBR labelled bedroom: open to the next room; S_HK labelled bedroom: no window in a wall, open to the next room; S_CH1 labelled bedroom: open to the next room; S_CH2 labelled bedroom: no window in a wall, ope",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -21956,6 +22145,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S07 labelled bedroom: open to the next room; S19 labelled bedroom: open to the next room; S23 labelled bedroom: no window in a wall; S20 workroom can be used as a bedroom (a door, a window, a bed fits, 19.9 m2",
+     "value": 4.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -22911,6 +23109,15 @@
      "passed": false,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 257.1 m2h over 231 m2 of floor = 1.113 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 1.1126
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2857,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S03 labelled bedroom: open to the next room; S06 labelled bedroom: no door; S14 labelled bedroom: no door; S15 labelled bedroom: no door; S16 labelled bedroom: no door",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -24108,6 +24315,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S10 labelled bedroom: no door; S13 labelled bedroom: no window in a wall, no door; S15 labelled bedroom: no window in a wall, open to the next room; S17 labelled bedroom: no window in a wall, no door; S18 labe",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -25084,6 +25300,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.3333,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S07 labelled bedroom: no door; S09 labelled bedroom: no door; S10 labelled bedroom: no door; S23 labelled bedroom: no door; S25 labelled bedroom: no door; S27 labelled bedroom: no door",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -26033,6 +26258,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.25,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S07 labelled bedroom: no window in a wall, no door; S13 labelled bedroom: no door; S16 labelled bedroom: no door; S18 labelled bedroom: no door; S20 labelled bedroom: no window in a wall, no door; S21 labelled",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -26969,6 +27203,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no rooms drawn"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "no bedrooms or studies, workrooms, family or store rooms drawn",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -27909,6 +28152,15 @@
      "passed": false,
      "detail": "openable windows above the ground floor with sill < 0.9 m over a drop: 4; share of each protected by a guard or wall reaching 1.0 m within 0.3 m: GLAZING0020 (S22, sill 0.70) 0%, GLAZING0014 (S24, sill 0.70) 0%, GLAZING0021 (S27, sill 0.65) 0%, GLAZING0015 (S27, sill 0.70) 0%; 0 fixed windows taken ",
      "value": 0.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8571,
+     "severity": "info",
+     "passed": false,
+     "detail": "6 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S06 labelled bedroom: no window in a wall",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -28865,6 +29117,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5455,
+     "severity": "info",
+     "passed": false,
+     "detail": "6 of 11 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S18 study can be used as a bedroom (a door, a window, a bed fits, 37.6 m2); S20 storage can be used as a bedroom (a door, a window, a bed fits, 27.8 m2); S21 storage can be used as a bedroom (a door, a window",
+     "value": 5.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -29772,6 +30033,15 @@
      "passed": true,
      "detail": "openable windows above the ground floor with sill < 0.9 m over a drop: 8; share of each protected by a guard or wall reaching 1.0 m within 0.3 m: W102-G0 (B01, sill 0.55) 100%, W101-G1 (B01, sill 0.60) 100%, W102-G1 (B04, sill 0.55) 100%, W103-G0 (B07, sill 0.55) 100%, W102-G3 (B07, sill 0.55) 100%,",
      "value": 1.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "7 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -30723,6 +30993,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2857,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S11 labelled bedroom: open to the next room; S14 labelled bedroom: open to the next room; S16 labelled bedroom: no window in a wall, open to the next room; S18 labelled bedroom: no window in a wall, open to th",
+     "value": 5.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -31640,6 +31919,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8,
+     "severity": "info",
+     "passed": false,
+     "detail": "8 of 10 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S11 storage can be used as a bedroom (a door, a window, a bed fits, 27.9 m2); S17 study can be used as a bedroom (a door, a window, a bed fits, 18.5 m2)",
+     "value": 2.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -32685,6 +32973,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S07 labelled bedroom: no window in a wall, open to the next room, no room for a bed; S08 labelled bedroom: no window in a wall, open to the next room, no room for a bed; S09 labelled bedroom: no window in a wa",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -33630,6 +33927,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.0,
+     "severity": "info",
+     "passed": false,
+     "detail": "0 of 1 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S11 labelled bedroom: no window in a wall, no door",
+     "value": 1.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -34526,6 +34832,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 1 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "8 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -35429,6 +35744,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 1 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8889,
+     "severity": "info",
+     "passed": false,
+     "detail": "8 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; O11 study can be used as a bedroom (a door, a window, a bed fits, 35.4 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -36379,6 +36703,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.625,
+     "severity": "info",
+     "passed": false,
+     "detail": "5 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S15 labelled bedroom: no window in a wall; S18 labelled bedroom: no window in a wall; S20 labelled bedroom: no window in a wall",
+     "value": 3.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -37324,6 +37657,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "no bedrooms or studies, workrooms, family or store rooms drawn",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -38272,6 +38614,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.0,
+     "severity": "info",
+     "passed": false,
+     "detail": "0 of 1 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S02 labelled bedroom: no window in a wall, no door",
+     "value": 1.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -39214,6 +39565,15 @@
      "value": 1.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S08 labelled bedroom: no window in a wall, open to the next room; S11 labelled bedroom: no window in a wall, no door; S12 labelled bedroom: no window in a wall, no door; S22 labelled bedroom: no door; S25 labe",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -40150,6 +40510,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 2 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.375,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S08 labelled bedroom: no door; S11 labelled bedroom: no door; S12 labelled bedroom: no door; S21 labelled bedroom: no door; S25 labelled bedroom: no door",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -41146,6 +41515,15 @@
      "value": 8.9082
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.7778,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S07 storage can be used as a bedroom (a door, a window, a bed fits, 8.9 m2); S20 study can be used as a bedroom (a door, a window, a bed fits, 20.8 m2)",
+     "value": 2.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -42090,6 +42468,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['10.9'] h, need 3 h; shadiest space 7.8 h (shade wanted: <= 1.0 h); S23 7.8 h, S25 8.3 h, S26 10.9 h",
      "value": 10.8635
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.6,
+     "severity": "info",
+     "passed": false,
+     "detail": "6 of 10 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S15 storage can be used as a bedroom (a door, a window, a bed fits, 13.7 m2); S16 study can be used as a bedroom (a door, a window, a bed fits, 13.7 m2); S19 storage can be used as a bedroom (a door, a window",
+     "value": 4.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -43041,6 +43428,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['7.0'] h, need 3 h; shadiest space 1.5 h (shade wanted: <= 1.0 h); S14 7.0 h, S15 6.7 h, S25 1.5 h",
      "value": 6.9782
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.4286,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S01 labelled bedroom: open to the next room; S03 labelled bedroom: open to the next room; S09 labelled bedroom: open to the next room; S11 labelled bedroom: open to the next room",
+     "value": 4.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -44003,6 +44399,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S03 labelled bedroom: no window in a wall, open to the next room; S05 labelled bedroom: no window in a wall, open to the next room; S08 labelled bedroom: no window in a wall, open to the next room; S11 labelle",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -44948,6 +45353,15 @@
      "value": 0.0224
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S04 labelled bedroom: no window in a wall, no door; S05 labelled bedroom: no window in a wall, no door; S09 labelled bedroom: no window in a wall, open to the next room; S11 labelled bedroom: no window in a wa",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -45295,7 +45709,7 @@
       "group": "light",
       "clause": "escape windows",
       "source": "regulations A",
-      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S01 G01: open 6.60 m2, 6.00 x 2.00 m x 0.55, sill 0.55; S03 G02: open 9.90 m2, 9.00 x 2.00 m x 0.55, sill 0.55; S10 no exterior glazing; S13 no exterior glazing; S16 G09: open 3.47 m2, 3.50 x 1"
+      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S10 no exterior glazing; S13 no exterior glazing; S01 G01: open 6.60 m2, 6.00 x 2.00 m x 0.55, sill 0.55; S03 G02: open 9.90 m2, 9.00 x 2.00 m x 0.55, sill 0.55; S16 G09: open 3.47 m2, 3.50 x 1"
      },
      {
       "severity": "life-safety",
@@ -45888,7 +46302,7 @@
      "score": 0.6667,
      "severity": "life-safety",
      "passed": false,
-     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S01 G01: open 6.60 m2, 6.00 x 2.00 m x 0.55, sill 0.55; S03 G02: open 9.90 m2, 9.00 x 2.00 m x 0.55, sill 0.55; S10 no exterior glazing; S13 no exterior glazing; S16 G09: open 3.47 m2, 3.50 x 1",
+     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S10 no exterior glazing; S13 no exterior glazing; S01 G01: open 6.60 m2, 6.00 x 2.00 m x 0.55, sill 0.55; S03 G02: open 9.90 m2, 9.00 x 2.00 m x 0.55, sill 0.55; S16 G09: open 3.47 m2, 3.50 x 1",
      "value": 0.6667
     },
     {
@@ -45899,6 +46313,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['9.3'] h, need 3 h; shadiest space 6.8 h (shade wanted: <= 1.0 h); S20 8.5 h, S21 9.3 h, S22 6.8 h, S23 8.9 h",
      "value": 9.2841
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.3333,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S01 labelled bedroom: open to the next room; S03 labelled bedroom: open to the next room; S10 labelled bedroom: no window in a wall, open to the next room; S13 labelled bedroom: no window in a wall, open to th",
+     "value": 6.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -46369,7 +46792,7 @@
       "group": "light",
       "clause": "escape windows",
       "source": "regulations A",
-      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S04 D04: open 2.32 m2, 1.40 x 2.10 m x 1, sill -0.02; S06 no exterior glazing; S09 no exterior glazing; S11 G3: open 3.90 m2, 3.00 x 2.60 m x 0.5, sill 0.18; S14 no exterior glazing; S15 G06: o"
+      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S06 no exterior glazing; S09 no exterior glazing; S14 no exterior glazing; S04 D04: open 2.32 m2, 1.40 x 2.10 m x 1, sill -0.02; S11 G3: open 3.90 m2, 3.00 x 2.60 m x 0.5, sill 0.18; S15 G06: o"
      },
      {
       "severity": "life-safety",
@@ -46956,7 +47379,7 @@
      "score": 0.5,
      "severity": "life-safety",
      "passed": false,
-     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S04 D04: open 2.32 m2, 1.40 x 2.10 m x 1, sill -0.02; S06 no exterior glazing; S09 no exterior glazing; S11 G3: open 3.90 m2, 3.00 x 2.60 m x 0.5, sill 0.18; S14 no exterior glazing; S15 G06: o",
+     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S06 no exterior glazing; S09 no exterior glazing; S14 no exterior glazing; S04 D04: open 2.32 m2, 1.40 x 2.10 m x 1, sill -0.02; S11 G3: open 3.90 m2, 3.00 x 2.60 m x 0.5, sill 0.18; S15 G06: o",
      "value": 0.5
     },
     {
@@ -46967,6 +47390,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['5.9'] h, need 3 h; shadiest space 4.3 h (shade wanted: <= 1.0 h); S18 4.9 h, S19 5.9 h, S20 4.3 h",
      "value": 5.9182
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2857,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S06 labelled bedroom: no window in a wall; S09 labelled bedroom: no window in a wall; S11 labelled bedroom: open to the next room; S14 labelled bedroom: no window in a wall, open to the next room; S15 labelled",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -47322,7 +47754,7 @@
       "group": "light",
       "clause": "escape windows",
       "source": "regulations A",
-      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S04 G03: open 3.57 m2, 4.20 x 1.70 m x 0.5, sill 0.50; S06 G04: open 3.23 m2, 3.80 x 1.70 m x 0.5, sill 0.50; S15 no exterior glazing; S18 G07: open 1.32 m2, 2.40 x 1.70 m x 0.5, sill 0.50; S21"
+      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S15 no exterior glazing; S04 G03: open 3.57 m2, 4.20 x 1.70 m x 0.5, sill 0.50; S06 G04: open 3.23 m2, 3.80 x 1.70 m x 0.5, sill 0.50; S18 G07: open 1.32 m2, 2.40 x 1.70 m x 0.5, sill 0.50; S21"
      },
      {
       "severity": "life-safety",
@@ -47915,7 +48347,7 @@
      "score": 0.8333,
      "severity": "life-safety",
      "passed": false,
-     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S04 G03: open 3.57 m2, 4.20 x 1.70 m x 0.5, sill 0.50; S06 G04: open 3.23 m2, 3.80 x 1.70 m x 0.5, sill 0.50; S15 no exterior glazing; S18 G07: open 1.32 m2, 2.40 x 1.70 m x 0.5, sill 0.50; S21",
+     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S15 no exterior glazing; S04 G03: open 3.57 m2, 4.20 x 1.70 m x 0.5, sill 0.50; S06 G04: open 3.23 m2, 3.80 x 1.70 m x 0.5, sill 0.50; S18 G07: open 1.32 m2, 2.40 x 1.70 m x 0.5, sill 0.50; S21",
      "value": 0.8333
     },
     {
@@ -47926,6 +48358,15 @@
      "passed": true,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['9.4'] h, need 3 h; shadiest space 0.8 h (shade wanted: <= 1.0 h); S11 9.4 h, S12 0.8 h, S13 7.7 h, S25 4.7 h",
      "value": 9.3701
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.5,
+     "severity": "info",
+     "passed": false,
+     "detail": "4 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S06 labelled bedroom: open to the next room; S15 labelled bedroom: no window in a wall, open to the next room; S18 labelled bedroom: open to the next room; S22 labelled bedroom: open to the next room",
+     "value": 4.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -48889,6 +49330,15 @@
      "value": 5.5371
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 5 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S03 labelled bedroom: no window in a wall, open to the next room; S06 labelled bedroom: no window in a wall, open to the next room; S08 labelled bedroom: no window in a wall, open to the next room; S10 labelle",
+     "value": 4.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -49829,6 +50279,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['11.5'] h, need 3 h; shadiest space 3.4 h (shade wanted: <= 1.0 h); T 5.3 h, FT 8.7 h, J 11.5 h, AP 3.4 h",
      "value": 11.4895
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; A study can be used as a bedroom (a door, a window, a bed fits, 22.5 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -50791,6 +51250,15 @@
      "value": 11.768
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "7 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -51724,6 +52192,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['9.9'] h, need 3 h; shadiest space 2.1 h (shade wanted: <= 1.0 h); TW 7.7 h, TE 2.1 h, TR 5.1 h, AW 5.0 h, AL 8.1 h, SW 9.9 h",
      "value": 9.9002
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; STUDY study can be used as a bedroom (a door, a window, a bed fits, 17.0 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -52676,6 +53153,15 @@
      "value": 9.3199
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.0,
+     "severity": "info",
+     "passed": false,
+     "detail": "0 of 4 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S_BED_M labelled bedroom: no window in a wall, open to the next room; S_BED_H labelled bedroom: no window in a wall, open to the next room; S_BED_S labelled bedroom: no window in a wall, open to the next room;",
+     "value": 4.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -53037,7 +53523,7 @@
       "group": "light",
       "clause": "escape windows",
       "source": "regulations A",
-      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S01 GLA0012: open 1.99 m2, 1.80 x 1.70 m x 0.65, sill 0.65; S03 GLA0002: open 2.54 m2, 2.30 x 1.70 m x 0.65, sill 0.65; S05 GLA0003: open 2.54 m2, 2.30 x 1.70 m x 0.65, sill 0.65; S09 GLA0013: "
+      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S15 no exterior glazing; S16 no exterior glazing; S01 GLA0012: open 1.99 m2, 1.80 x 1.70 m x 0.65, sill 0.65; S03 GLA0002: open 2.54 m2, 2.30 x 1.70 m x 0.65, sill 0.65; S05 GLA0003: open 2.54 "
      },
      {
       "severity": "life-safety",
@@ -53624,7 +54110,7 @@
      "score": 0.6667,
      "severity": "life-safety",
      "passed": false,
-     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S01 GLA0012: open 1.99 m2, 1.80 x 1.70 m x 0.65, sill 0.65; S03 GLA0002: open 2.54 m2, 2.30 x 1.70 m x 0.65, sill 0.65; S05 GLA0003: open 2.54 m2, 2.30 x 1.70 m x 0.65, sill 0.65; S09 GLA0013: ",
+     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S15 no exterior glazing; S16 no exterior glazing; S01 GLA0012: open 1.99 m2, 1.80 x 1.70 m x 0.65, sill 0.65; S03 GLA0002: open 2.54 m2, 2.30 x 1.70 m x 0.65, sill 0.65; S05 GLA0003: open 2.54 ",
      "value": 0.6667
     },
     {
@@ -53635,6 +54121,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['8.4'] h, need 3 h; shadiest space 1.9 h (shade wanted: <= 1.0 h); S19 8.4 h, S20 7.5 h, S21 1.9 h",
      "value": 8.4432
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2857,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S01 labelled bedroom: no door; S03 labelled bedroom: no door; S05 labelled bedroom: no door; S15 labelled bedroom: no window in a wall; S16 labelled bedroom: no window in a wall",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -54595,6 +55090,15 @@
      "value": 11.1539
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1667,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 6 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S05 labelled bedroom: no window in a wall, open to the next room; S06 labelled bedroom: no window in a wall, open to the next room; S21 labelled bedroom: open to the next room; S23 labelled bedroom: open to th",
+     "value": 5.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -55538,6 +56042,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 5 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S_GUEST labelled bedroom: no window in a wall, open to the next room; S_WIFE labelled bedroom: no window in a wall, open to the next room; S_HUSB labelled bedroom: no window in a wall, open to the next room; S",
+     "value": 4.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -55898,7 +56411,7 @@
       "group": "light",
       "clause": "escape windows",
       "source": "regulations A",
-      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S_WBED GLZ_BED_00: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40; S_HBED GLZ_BED_01: open 0.00 m2, 0.31 x 0.02 m x 0.8, sill 1.40; S_SBED GLZ_BED_02: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40"
+      "text": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S_WBED GLZ_BED_00: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40; S_SBED GLZ_BED_02: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40; S_GBED GLZ_BED_03: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40"
      },
      {
       "severity": "life-safety",
@@ -56484,7 +56997,7 @@
      "score": 0.0016,
      "severity": "life-safety",
      "passed": false,
-     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S_WBED GLZ_BED_00: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40; S_HBED GLZ_BED_01: open 0.00 m2, 0.31 x 0.02 m x 0.8, sill 1.40; S_SBED GLZ_BED_02: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40",
+     "detail": "best glazing per sleeping room against 0.53 m2 (0.46 at ground), 0.61 m high, 0.51 m wide, sill <= 1.12 m: S_WBED GLZ_BED_00: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40; S_SBED GLZ_BED_02: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40; S_GBED GLZ_BED_03: open 0.00 m2, 0.00 x 0.02 m x 0.8, sill 1.40",
      "value": 0.0016
     },
     {
@@ -56495,6 +57008,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['4.9'] h, need 3 h; shadiest space 3.1 h (shade wanted: <= 1.0 h); T_MAIN 4.9 h, T_SHADE 4.3 h, T_ROCK 3.1 h",
      "value": 4.8827
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.3333,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S_WBED labelled bedroom: no door; S_HBED labelled bedroom: no door; S_SBED labelled bedroom: no door; S_GBED labelled bedroom: no door; S_ST1 labelled bedroom: no window in a wall, open to the next room; S_ST2",
+     "value": 6.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -57547,6 +58069,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "no bedrooms or studies, workrooms, family or store rooms drawn",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -58501,6 +59032,15 @@
      "value": 10.3337
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S02 labelled bedroom: no window in a wall, open to the next room; S06 labelled bedroom: no window in a wall, no door; S07 labelled bedroom: no window in a wall, no door; S11 labelled bedroom: open to the next ",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -59435,6 +59975,15 @@
      "passed": false,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 16.1 m2h over 248 m2 of floor = 0.065 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0649
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8571,
+     "severity": "info",
+     "passed": false,
+     "detail": "6 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; U04 workroom can be used as a bedroom (a door, a window, a bed fits, 9.7 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -60410,6 +60959,15 @@
      "passed": false,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 26.6 m2h over 295 m2 of floor = 0.090 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0902
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8889,
+     "severity": "info",
+     "passed": false,
+     "detail": "8 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; G16 labelled bedroom: no window in a wall",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -61388,6 +61946,15 @@
      "value": 0.0261
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.6667,
+     "severity": "info",
+     "passed": false,
+     "detail": "6 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S04 labelled bedroom: no window in a wall; S16 labelled bedroom: no window in a wall; S25 study can be used as a bedroom (a door, a window, a bed fits, 7.8 m2)",
+     "value": 3.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -62364,6 +62931,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.3333,
+     "severity": "info",
+     "passed": false,
+     "detail": "3 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say; G03 labelled bedroom: no window in a wall; G11 labelled bedroom: no window in a wall; U01 labelled bedroom: no window in a wall; U06 labelled bedroom: no window in a wall; U08 labelled bedroom: no window in a ",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -63299,6 +63875,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "9 of 9 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -64216,6 +64801,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 1 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "10 of 10 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -65113,6 +65707,15 @@
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 1 opening onto a floor)"
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "8 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -65978,6 +66581,15 @@
      "passed": true,
      "detail": "openable windows above the ground floor with sill < 0.9 m over a drop: 2; share of each protected by a guard or wall reaching 1.0 m within 0.3 m: G017 (S21, sill 0.72) 100%, G023 (S32, sill 0.60) 100%; 0 fixed windows taken as protection",
      "value": 1.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "8 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -66876,6 +67488,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['7.1'] h, need 3 h; shadiest space 1.1 h (shade wanted: <= 1.0 h); T01 7.1 h, T02 6.8 h, T03 1.4 h, T04 1.1 h, T05 6.9 h, A02 6.9 h",
      "value": 7.0657
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S03 study can be used as a bedroom (a door, a window, a bed fits, 11.6 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -67788,6 +68409,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['12.0'] h, need 3 h; shadiest space 2.5 h (shade wanted: <= 1.0 h); V1 2.5 h, V2 6.8 h, V3 3.9 h, V4 12.0 h, N2 3.4 h",
      "value": 12.0341
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; T5 study can be used as a bedroom (a door, a window, a bed fits, 10.8 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -68720,6 +69350,15 @@
      "value": 8.3641
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.875,
+     "severity": "info",
+     "passed": false,
+     "detail": "7 of 8 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S11 study can be used as a bedroom (a door, a window, a bed fits, 11.3 m2)",
+     "value": 1.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -69623,6 +70262,15 @@
      "passed": false,
      "detail": "mean direct sun hours at 0.5 m over each outdoor space on days [172]; best ['11.0'] h, need 3 h; shadiest space 4.3 h (shade wanted: <= 1.0 h); T 6.2 h, E 4.3 h, WJ 11.0 h, WL 9.7 h, BR 6.1 h",
      "value": 10.9796
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.8571,
+     "severity": "info",
+     "passed": false,
+     "detail": "6 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; AT study can be used as a bedroom (a door, a window, a bed fits, 14.7 m2)",
+     "value": 1.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -70547,6 +71195,15 @@
      "severity": "brief",
      "passed": false,
      "detail": "no enclosed rooms drawn"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 1.0,
+     "severity": "info",
+     "passed": true,
+     "detail": "no bedrooms or studies, workrooms, family or store rooms drawn",
+     "value": 0.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -71517,6 +72174,15 @@
      "passed": true,
      "detail": "sunlit glazing between 10:00 and 15:00 on day 80: 0.0 m2h over 418 m2 of floor = 0.000 m2h/m2 (reference unshaded house 0.25, good <= 0.05)",
      "value": 0.0
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.2857,
+     "severity": "info",
+     "passed": false,
+     "detail": "2 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S09 labelled bedroom: no window in a wall, open to the next room, no room for a bed; S22 labelled bedroom: no window in a wall, open to the next room; S23 labelled bedroom: no window in a wall, open to the nex",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",
@@ -72567,6 +73233,15 @@
      "value": 0.0
     },
     {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1429,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 7 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S04 labelled bedroom: no window in a wall, open to the next room; S06 labelled bedroom: no window in a wall, open to the next room; S09 labelled bedroom: no window in a wall, open to the next room; S12 labelle",
+     "value": 6.0
+    },
+    {
      "name": "Weight and loads (informative)",
      "group": "structure",
      "score": 1.0,
@@ -73515,6 +74190,15 @@
      "severity": "life-safety",
      "passed": true,
      "detail": "no openable window above the ground floor with a sill below 0.9 m over a drop (0 fixed, 0 opening onto a floor)"
+    },
+    {
+     "name": "room labels match the rooms (informative)",
+     "group": "light",
+     "score": 0.1667,
+     "severity": "info",
+     "passed": false,
+     "detail": "1 of 6 bedrooms, studies, workrooms, family and store rooms are built as their labels say; S08 labelled bedroom: no window in a wall, open to the next room; S09 labelled bedroom: no window in a wall, open to the next room; S11 labelled bedroom: no window in a wall, open to the next room; S13 labelle",
+     "value": 5.0
     },
     {
      "name": "Weight and loads (informative)",

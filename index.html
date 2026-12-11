@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Archbench design results</title>
-<meta name="claude:search" content="Results of an architecture design benchmark: AI models read a client's brief, a site survey and local rules, then deliver a house as a 3D model with plans and sections, reviewed by a deterministic grader as a building permit would be, with a pass rate and a weighted score. A ruled leaderboard, a gallery of each model's design, and a 3D viewer to orbit a design, cut it like a plan, or walk a little figure through it. Like a model leaderboard crossed with an architecture jury's pin-up.">
+<meta name="claude:search" content="Results of an architecture design benchmark: AI models read a client's brief, a site survey and local rules, then deliver a house as a 3D model with plans and sections, reviewed by a deterministic grader as a building permit would be, with a pass rate and a weighted score. A ruled leaderboard, a gallery of each model's design, and a 3D viewer to orbit a design, cut it like a plan, or walk through it at eye level. Like a model leaderboard crossed with an architecture jury's pin-up.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&display=swap" rel="stylesheet">
@@ -165,10 +165,10 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .cut input{flex:1;accent-color:var(--ink);min-height:30px}
 .north{position:absolute;right:10px;bottom:10px;width:44px;height:44px;pointer-events:none}
 .north svg{width:100%;height:100%;overflow:visible}
-.hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--ink);padding:7px 12px;font-size:13px;white-space:nowrap;max-width:calc(100% - 140px);overflow:hidden;text-overflow:ellipsis}
-.joy{position:absolute;left:16px;bottom:16px;width:132px;height:132px;border-radius:50%;border:2px solid var(--ink);background:color-mix(in srgb,var(--bg) 70%,transparent);touch-action:none}
-.joy b{position:absolute;left:50%;top:50%;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:var(--ink)}
-.coarse .hint{left:auto;right:64px;transform:none;bottom:16px;max-width:calc(100% - 230px);white-space:normal}
+.hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:color-mix(in srgb,var(--bg) 90%,transparent);border:1px solid var(--ink);padding:7px 12px;font-size:13px;white-space:nowrap;max-width:calc(100% - 140px);overflow:hidden;text-overflow:ellipsis;pointer-events:none;transition:opacity .8s}
+.hint.gone{opacity:0}
+@media(max-width:600px){.hint{white-space:normal;text-align:center;max-width:calc(100% - 80px)}}
+.walking canvas{cursor:grab}.walking.looking canvas{cursor:grabbing}
 .msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border:1px solid var(--ink);padding:12px 14px;font-size:14px;max-width:80%}
 .key{font-size:14px;color:var(--mute);margin:8px 0 0}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
@@ -237,7 +237,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
  <details><summary>The 3D viewer</summary><div class="doc">
   <p>The viewer shows each model's <code>model.glb</code> as the grader reads it: every element typed as the grader types it (from <code>design.json</code>, or from its name), set on the site's surveyed terrain with its trees, neighbours, street and water. Walls are white card, slabs and roofs grey, stairs balsa, glass clear blue, doors brick red, site works sand.</p>
   <p>Orbit: drag to turn, scroll or pinch to zoom, right-drag or two fingers to pan. The cut slider clips the model at any height; a level button cuts it 1.2 m above that floor, as a plan is cut.</p>
-  <p>Walk: a 1.75 m figure starts at the entrance (or the site access). W A S D or the arrow keys walk and turn, Shift runs, dragging turns, and on a touch screen the stick walks. The figure climbs steps up to 0.22 m, falls under gravity, stops at walls, glass, columns and guards, and passes through doors. Indoors the model is cut just above its head.</p>
+  <p>Walk: you stand just inside the front door (or at the site access) with your eyes 1.6 m above the floor. Drag to look around; click or tap a spot on the floor to walk there; W A S D or the arrow keys walk too, and Shift hurries. You climb steps up to 0.22 m, fall under gravity, stop at walls, glass, columns and guards, and pass through doors.</p>
  </div></details>
  <details id="calib-box" hidden><summary>Does the grader catch broken designs?</summary><div class="doc">
   <p>For each brief we took one real submission and broke it on purpose in eight ways, then graded every copy. Each break should pull down the part of the score it touches (by at least 0.05) and the total. A tick means it did.</p>
@@ -262,8 +262,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
    </div>
    <div class="tr"><button class="hb" id="reset">Reset</button><button class="hb" id="full">Full screen</button></div>
    <div class="cut" id="cut"><button class="hb" id="c-all" aria-pressed="true">All</button><span id="lvls" style="display:contents"></span><label>Cut<input type="range" id="cutr" min="0" max="10" step="0.05" value="10" aria-label="Cut height"><span id="cutv">off</span></label></div>
-   <div class="hint" id="hint" hidden>W A S D or arrows to walk · drag to turn · Shift to run · Esc for orbit</div>
-   <div class="joy" id="joy" hidden aria-label="Walk stick"><b id="knob"></b></div>
+   <div class="hint" id="hint" hidden></div>
    <div class="north" aria-hidden="true"><svg viewBox="-22 -22 44 44"><g id="narrow"><circle r="17" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><path d="M0-14 6 8 0 3-6 8Z" fill="var(--ink)"/><text y="-17" text-anchor="middle" style="font:700 11px Archivo,sans-serif;fill:var(--ink);stroke:var(--bg);stroke-width:3px">N</text></g></svg></div>
   </div>
  </div>
@@ -490,15 +489,18 @@ async function sheet(id) {
   await loadImgs(t.task);
   if (CUR !== t) return;
   $('#dtitle').textContent = `${short(t.name)} · ${D.tasks[t.task]?.title || t.task}`;
-  const lost = (t.checks || []).filter(c => typeof c.score === 'number').sort((a, b) => a.score - b.score).slice(0, 10);
+  // info checks never move the score: they are notes for the reviewer, kept apart from where it lost points
+  const lost = (t.checks || []).filter(c => typeof c.score === 'number' && c.severity !== 'info').sort((a, b) => a.score - b.score).slice(0, 10);
+  const info = (t.checks || []).filter(c => c.severity === 'info' && typeof c.score === 'number' && c.score < 1 && c.detail).sort((a, b) => a.score - b.score);
   const notes = Object.entries(t.style?.notes || {}).filter(([, v]) => v);
   const ix = GLB?.trials?.[t.id];
   $('#sheet').innerHTML = `<p class="sline">Score <b class="n" style="color:var(--ink)">${pct(t.score)}</b> / 100${typeof t.style?.score === 'number' ? ` · style ${pct(t.style.score)} <span class="mute">(LLM judges, not scored)</span>` : ''} · ${esc(t.stop_reason || '')} after ${esc(t.turns ?? '–')} turns · ${money(t.cost_usd)}${t.duration_s ? ' · ' + Math.round(t.duration_s / 60) + ' min' : ''}</p>
-    ${ix ? '<p class="key">White card walls, grey slabs and roofs, balsa stairs, blue glass, red doors (the walker passes through them).</p>' : ''}
+    ${ix ? '<p class="key">White card walls, grey slabs and roofs, balsa stairs, blue glass, red doors (open when you walk).</p>' : ''}
     ${reviewHtml(t.review)}
     ${catBars(k => t.review?.categories?.[k])}
     ${judged(t).length ? `<h4>What the style judges saw</h4><p class="key">Drawn by the grader for the two style judges: coloured by material, without the surroundings, so they look unlike the 3D view.</p><div class="imgs">${judged(t).map(f => `<img loading="lazy" alt="${esc(f)}" src="${esc(img(t, f))}">`).join('')}</div>` : ''}
     ${lost.length ? `<h4>Where it lost most</h4><div class="scroll"><table class="stack"><thead><tr><th>Check</th><th class="r">Score</th><th>Detail</th></tr></thead><tbody>${lost.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${pct(c.score)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${info.length ? `<details class="more-cmts"><summary>Not scored: ${info.length} note${info.length > 1 ? 's' : ''} for the reviewer</summary><div class="scroll"><table class="stack"><thead><tr><th>Note</th><th>Detail</th></tr></thead><tbody>${info.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
     ${notes.length ? `<h4>Style judges</h4>${notes.map(([j, v]) => `<p><b>${esc(j.split('/')[1] || j)}</b>: ${esc(v)}</p>`).join('')}` : ''}`;
   const pic = poster(t);
   $('#poster').hidden = !pic; $('#poster').classList.toggle('p3d', pic === POSTER3D);
@@ -524,10 +526,13 @@ const V = (() => {
   const FL = {wall: 31, column: 31, beam: 31, glazing: 27, guard: 27, fixture: 31, other: 31, roof: 31, neighbour: 31, feature: 31,
     trunk: 27, slab: 30, stair: 30, ramp: 30, site: 28, foundation: 28, terrain: 20, street: 20, door: 0, crown: 0, water: 0, boundary: 0};
   const R = 0.25, STEP = 0.22, KNEE = 0.45, CHEST = 1.25;
-  let T, rr, scene, cam, ctl, clip, mats, solid, edgeMat, fig, clock, siteObj = null, bld = null, grid = null, box = null;
+  let T, rr, scene, cam, ctl, clip, mats, solid, edgeMat, ring, clock, siteObj = null, bld = null, grid = null, box = null;
   let cur = null, mode = 'orbit', loading = 0, cutOrbit = Infinity, cutNow = Infinity, top = 10;
-  let P = null, yaw = 0, pitch = 0, indoor = false, indoorT = 0, startAt = 'entrance', phase = 0;
-  const keys = {}, joy = {x: 0, y: 0, id: null}, drag = {id: null, x: 0, y: 0};
+  // walk: P is the walker (feet, velocity); yaw/pitch are where the drag points the view, yawS/pitchS and eyeY
+  // follow them smoothly; goal is a clicked floor point; fly is a camera move between views
+  let P = null, yaw = 0, pitch = 0, yawS = 0, pitchS = 0, eyeY = 0, goal = null, fly = null, orbitPose = null, startAt = 'entrance';
+  let hover = null, dirty = true;
+  const keys = {}, ptr = {id: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, moved: false};
   let threeP = null, FWD = null, look = null;
   const SITES = {}, BUF = {};
 
@@ -554,7 +559,7 @@ const V = (() => {
   const color = () => { const p = document.createElement('i'); p.style.color = 'var(--sky)'; $('#stage').append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
   function sky() {
     if (!scene) return;
-    const c = new T.Color(color()); scene.background = c; scene.fog.color = c;
+    const c = new T.Color(color()); scene.background = c; scene.fog.color = c; dirty = true;
   }
 
   function init() {
@@ -590,7 +595,7 @@ const V = (() => {
       solid[k] = c;
     }
     edgeMat = new T.LineBasicMaterial({color: 0x2a2825, transparent: true, opacity: 0.42});
-    fig = figure();
+    ring = targetRing(); scene.add(ring);
     clock = new T.Clock(); FWD = new T.Vector3(); look = new T.Vector3();
     new ResizeObserver(size).observe($('#stage'));
     new MutationObserver(sky).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
@@ -603,7 +608,7 @@ const V = (() => {
     if (!rr) return;
     const el = $('#stage'), w = el.clientWidth, h = el.clientHeight;
     if (!w || !h) return;
-    rr.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+    rr.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); dirty = true;
   }
 
   function dress(root) {
@@ -663,8 +668,7 @@ const V = (() => {
       if (siteObj && siteObj !== site) scene.remove(siteObj);
       bld = b; siteObj = site; cur = {t, ix};
       scene.add(bld); if (siteObj) scene.add(siteObj);
-      grid = null; P = null;
-      scene.remove(fig);
+      grid = null; P = null; goal = null; fly = null; ring.visible = false; dirty = true;
       frame0();
       $('#prog').hidden = true; $('#poster').hidden = true; $('#cv').hidden = false; $('#hud').hidden = false;
       $('#s-entrance').hidden = !ix.start?.entrance;
@@ -673,7 +677,7 @@ const V = (() => {
       $('#s-access').hidden = !ix.start?.access;
       setMode('orbit');
       size();
-      rr.setAnimationLoop(tick);
+      rr.setAnimationLoop(() => tick());      // not tick itself: the loop passes a timestamp, not a step
     } catch (e) { if (tok === loading) fail(e); }
   }
 
@@ -713,26 +717,30 @@ const V = (() => {
 
   function setMode(m) {
     if (!cur) return;
+    const was = mode, walk = m === 'walk';
     mode = m;
-    press('#m-orbit', m === 'orbit'); press('#m-walk', m === 'walk');
-    const walk = m === 'walk';
+    press('#m-orbit', !walk); press('#m-walk', walk);
     $('#cut').hidden = walk; $('#starts').hidden = !walk || !(cur.ix.start?.entrance && cur.ix.start?.access);
-    $('#hint').hidden = !walk; $('#joy').hidden = !walk || !coarse();
-    $('#stage').classList.toggle('coarse', coarse());
-    $('#hint').textContent = coarse() ? 'Stick to walk · drag the view to turn' : 'W A S D or arrows to walk · drag to turn · Shift to run · Esc for orbit';
-    ctl.enabled = !walk;
+    const h = $('#hint');
+    h.hidden = !walk; h.classList.remove('gone');
+    h.textContent = coarse() ? 'Drag to look around · tap the floor to walk there'
+      : 'Drag to look around · click the floor to walk there · W A S D to move · Esc to leave';
+    $('#stage').classList.toggle('walking', walk);
     for (const k in keys) keys[k] = false;
-    if (walk) {
+    goal = null; ring.visible = false; hover = null;
+    ctl.enabled = false;
+    if (walk && was !== 'walk') {
       if (!grid) grid = buildGrid();
+      orbitPose = {pos: cam.position.clone(), at: ctl.target.clone(), fov: cam.fov, near: cam.near, far: cam.far};
       if (!P) spawn();
-      scene.add(fig);
-      cam.near = 0.05; cam.updateProjectionMatrix();
-      indoor = isIndoor(); indoorT = 0; cutNow = indoor ? P.feet + 2.3 : top + 50;
-      placeCam(1);
+      cam.near = 0.08; cam.far = Math.min(cam.far, 900); cam.updateProjectionMatrix();
+      look.copy(ctl.target);
+      enterEye(0.9);
       $('#cv').focus({preventScroll: true});
-    } else if (P) {
-      ctl.target.set(P.x, P.feet + 1, P.z); cam.near = 0.1; cam.updateProjectionMatrix(); ctl.update();
-    }
+    } else if (!walk && was === 'walk') {
+      const o = orbitPose;
+      flyTo(o.pos, o.at, o.fov, 0.8, () => { cam.near = o.near; cam.far = o.far; cam.updateProjectionMatrix(); ctl.target.copy(o.at); ctl.enabled = true; ctl.update(); });
+    } else if (!walk) ctl.enabled = true;
   }
 
   // ---------------- collision grid: triangles bucketed on a 2D (x, z) grid
@@ -822,7 +830,6 @@ const V = (() => {
 
   const ground = (x, z, from) => vray(x, z, from, false, 4, 400);
   const headHit = (x, z, floor) => vray(x, z, floor + 0.1, true, 8, 1.45) !== null;
-  const isIndoor = () => vray(P.x, P.z, P.feet + 1.8, true, 8, 14) !== null;
 
   function body(ux, uz, len) {
     let best = null;
@@ -869,98 +876,147 @@ const V = (() => {
     let x = s ? s[0] : c.x, z = s ? s[2] : c.z, y = s ? s[1] : box.max.y;
     let g = ground(x, z, y + 1.2);
     if (g === null) g = ground(x, z, y + 80);
-    P = {x, z, feet: g ?? y, vy: 0};
+    P = {x, z, feet: g ?? y, vy: 0, vx: 0, vz: 0};
     const a = st.access;
-    if (s === st.entrance && a && Math.hypot(x - a[0], z - a[2]) > 0.5) yaw = Math.atan2(x - a[0], z - a[2]);
-    else yaw = Math.atan2(c.x - x, c.z - z);
-    pitch = 0; phase = 0;
+    if (s === st.entrance && a && Math.hypot(x - a[0], z - a[2]) > 0.5) {
+      yaw = openest(Math.atan2(x - a[0], z - a[2]), 1.4);
+      for (let i = 0; i < 10; i++) move(Math.sin(yaw) * 0.08, Math.cos(yaw) * 0.08);   // a step in, out of the door frame
+    } else yaw = Math.atan2(c.x - x, c.z - z);
+    pitch = -0.06;
+  }
+  // inside the door, look down the longest clear view (within ±half of the way in), not at the nearest wall
+  function openest(around, half) {
+    let best = around, score = -Infinity;
+    for (let i = 0; i <= 40; i++) {
+      const off = (i / 20 - 1) * half, a = around + off;
+      const d = castFar(P.x, P.feet + EYE, P.z, Math.sin(a), 0, Math.cos(a), 12) ?? 12;
+      const s = d - 0.8 * Math.abs(off);
+      if (s > score) { score = s; best = a; }
+    }
+    return best;
   }
 
-  // third person: behind and above; when a wall below the cut hides the figure, swing up towards a view from above
-  const CAMS = {out: [[3.6, 1.9], [2.6, 2.6], [1.6, 3.3], [0.7, 4.2]], in: [[2.0, 3.2], [1.3, 3.7], [0.7, 4.1], [0.15, 4.4]]};
-  function placeCam(k) {
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const tx = P.x + fx * 0.4, ty = P.feet + 1.1, tz = P.z + fz * 0.4;
-    const list = CAMS[indoor ? 'in' : 'out'];
-    let cx, cy, cz;
-    for (let i = 0; i < list.length; i++) {
-      const back = list[i][0] * (1 + pitch * 0.3), up = list[i][1] + pitch * 1.4;
-      cx = P.x - fx * back; cy = P.feet + up; cz = P.z - fz * back;
-      if (clear(cx, cy, cz, tx, ty, tz) && clear(cx, cy, cz, P.x, P.feet + 0.25, P.z)) break;
-      if (i === list.length - 1) {  // nothing clear: pull in along the line to the figure
-        const dx = cx - tx, dy = cy - ty, dz = cz - tz, L = Math.hypot(dx, dy, dz);
-        const h = ray(tx, ty, tz, dx / L, dy / L, dz / L, L, 16, cutNow);
-        if (h) { const s = Math.max(0.5, h.t - 0.2) / L; cx = tx + dx * s; cy = ty + dy * s; cz = tz + dz * s; }
-      }
-    }
-    cam.position.lerp(new T.Vector3(cx, cy, cz), k);
-    look.lerp(new T.Vector3(tx, ty, tz), Math.min(1, k * 1.5));
-    cam.lookAt(look);
+  // ---------------- walk: first person, eyes 1.6 m above the floor
+  const EYE = 1.6, WALK = 1.4, HURRY = 3.0, TURN = 1.9;
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // a camera move to {pos, at, fov} over dur seconds, eased in and out; then done()
+  function flyTo(pos, at, fov, dur, done) {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    fly = {p0: cam.position.clone(), a0: look.clone(), f0: cam.fov, pos, at, fov, t: 0, dur: still ? 1e-3 : dur, done};
   }
-  function clear(ax, ay, az, bx, by, bz) {
-    const dx = bx - ax, dy = by - ay, dz = bz - az, L = Math.hypot(dx, dy, dz);
-    return !ray(ax, ay, az, dx / L, dy / L, dz / L, L - 0.3, 16, cutNow);
+  function stepFly(dt) {
+    fly.t = Math.min(1, fly.t + dt / fly.dur);
+    const k = ease(fly.t);
+    cam.position.lerpVectors(fly.p0, fly.pos, k); look.lerpVectors(fly.a0, fly.at, k);
+    cam.fov = fly.f0 + (fly.fov - fly.f0) * k; cam.updateProjectionMatrix(); cam.lookAt(look);
+    if (fly.t >= 1) { const f = fly.done; fly = null; if (f) f(); }
+  }
+  function eyePose() {
+    const c = Math.cos(pitchS);
+    return [new T.Vector3(P.x, eyeY, P.z), new T.Vector3(P.x + Math.sin(yawS) * c, eyeY + Math.sin(pitchS), P.z + Math.cos(yawS) * c)];
+  }
+  function enterEye(dur) {
+    eyeY = P.feet + EYE; yawS = yaw; pitchS = pitch;
+    const [pos, at] = eyePose();
+    flyTo(pos, at, 70, dur, null);
   }
 
   function walk(dt) {
     const K = c => keys[c] ? 1 : 0;
-    const fwd = Math.max(-1, Math.min(1, K('KeyW') + K('ArrowUp') - K('KeyS') - K('ArrowDown') - joy.y));
-    const turn = Math.max(-1, Math.min(1, K('KeyA') + K('ArrowLeft') - K('KeyD') - K('ArrowRight') - joy.x));
-    const run = keys.ShiftLeft || keys.ShiftRight || Math.hypot(joy.x, joy.y) > 0.92;
-    yaw += turn * 2.1 * dt;
-    const spd = (fwd < 0 ? 0.9 : run ? 4.2 : 1.6) * fwd;
+    const fwd = K('KeyW') + K('ArrowUp') - K('KeyS') - K('ArrowDown'), side = K('KeyD') - K('KeyA');
+    yaw += (K('ArrowLeft') - K('ArrowRight')) * TURN * dt;
+    let vx = 0, vz = 0;
+    if (fwd || side) {
+      goal = null; ring.visible = false;
+      const sp = (keys.ShiftLeft || keys.ShiftRight ? HURRY : WALK) / Math.hypot(fwd, side), fx = Math.sin(yaw), fz = Math.cos(yaw);
+      vx = (fx * fwd - fz * side) * sp; vz = (fz * fwd + fx * side) * sp;
+    } else if (goal) {
+      const dx = goal.x - P.x, dz = goal.z - P.z, d = Math.hypot(dx, dz);
+      if (d < 0.12 || goal.stall > 0.4) { goal = null; ring.visible = false; }
+      else { const sp = Math.min(goal.hurry ? HURRY : WALK * 1.3, 0.3 + d * 2); vx = dx / d * sp; vz = dz / d * sp; }
+    }
+    // the speed eases in and out, so starting and stopping never jolt
+    const a = 1 - Math.exp(-dt * 9);
+    P.vx += (vx - P.vx) * a; P.vz += (vz - P.vz) * a;
+    const want = Math.hypot(P.vx, P.vz) * dt;
     let moved = 0;
-    const n = Math.max(1, Math.ceil(Math.abs(spd * dt) / 0.08));
-    for (let i = 0; i < n; i++) moved += move(Math.sin(yaw) * spd * dt / n, Math.cos(yaw) * spd * dt / n);
+    if (want > 1e-5) {
+      const n = Math.ceil(want / 0.08);
+      for (let i = 0; i < n; i++) moved += move(P.vx * dt / n, P.vz * dt / n);
+      if (moved < want * 0.3) { P.vx *= 0.5; P.vz *= 0.5; }      // pressed against a wall: no build-up
+    }
+    if (goal) goal.stall = want > 1e-4 && moved < want * 0.3 ? goal.stall + dt : 0;
     fall(dt);
-    // figure
-    fig.position.set(P.x, P.feet, P.z); fig.rotation.y = yaw;
-    phase += moved * 4.2 * Math.sign(fwd || 1);
-    const amp = Math.min(1, moved / Math.max(1e-6, 1.6 * dt)) * (run ? 0.75 : 0.5);
-    const sw = Math.sin(phase) * amp, U = fig.userData;
-    U.legs[0].rotation.x = sw; U.legs[1].rotation.x = -sw; U.arms[0].rotation.x = -sw * 0.8; U.arms[1].rotation.x = sw * 0.8;
-    U.body.position.y = Math.abs(Math.cos(phase)) * amp * 0.04;
-    // indoors: cut the model just above the head; outdoors: whole model
-    const now = isIndoor();
-    indoorT = now === indoor ? 0 : indoorT + dt;
-    if (indoorT > 0.3) { indoor = now; indoorT = 0; }
-    const target = indoor ? P.feet + 2.3 : top + 50;
-    cutNow = Number.isFinite(cutNow) ? cutNow + (target - cutNow) * (1 - Math.exp(-dt * 6)) : target;
-    placeCam(1 - Math.exp(-dt * 7));
+    // the view follows the drag and the floor smoothly: a step lifts the eye without a jump
+    const f = 1 - Math.exp(-dt * 16);
+    yawS += (yaw - yawS) * f; pitchS += (pitch - pitchS) * f;
+    eyeY += (P.feet + EYE - eyeY) * (1 - Math.exp(-dt * (P.vy ? 30 : 11)));
+    const [pos, at] = eyePose();
+    cam.position.copy(pos); look.copy(at); cam.lookAt(look);
+  }
+
+  // first surface along a long ray (camera mask), cell span by cell span
+  function castFar(ox, oy, oz, dx, dy, dz, len) {
+    const seg = Math.max(1, grid.c * 2);
+    for (let s0 = 0; s0 < len; s0 += seg) {
+      const h = ray(ox + dx * s0, oy + dy * s0, oz + dz * s0, dx, dy, dz, Math.min(seg, len - s0) + 0.01, 16);
+      if (h) return s0 + h.t;
+    }
+    return null;
+  }
+  // the floor point under a screen position; a wall or a window stops the walk just short of it
+  function pick(cx, cy) {
+    if (!grid || !P) return null;
+    const r = $('#cv').getBoundingClientRect();
+    const d = new T.Vector3((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1, 0.5).unproject(cam).sub(cam.position).normalize();
+    const o = cam.position, h = castFar(o.x, o.y, o.z, d.x, d.y, d.z, 80);
+    if (h === null) return null;
+    let x = o.x + d.x * h, z = o.z + d.z * h;
+    const y = o.y + d.y * h;
+    let g = ground(x, z, y + 0.05);
+    if (g === null || y - g > 0.08) {
+      const back = Math.max(0, h - 0.45);
+      x = o.x + d.x * back; z = o.z + d.z * back;
+      g = ground(x, z, Math.max(P.feet, y) + STEP);
+      if (g === null || Math.hypot(x - P.x, z - P.z) < 0.3) return null;
+    }
+    return {x, y: g, z};
+  }
+  function showRing(p) { ring.position.set(p.x, p.y + 0.02, p.z); ring.visible = true; }
+  function targetRing() {
+    const g = new T.Group();
+    const m = (op, c) => new T.MeshBasicMaterial({color: c, transparent: true, opacity: op, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4});
+    const parts = [new T.Mesh(new T.CircleGeometry(0.21, 48), m(0.35, 0xffffff)), new T.Mesh(new T.RingGeometry(0.21, 0.26, 48), m(0.85, 0x1d1d1f))];
+    for (const x of parts) { x.rotation.x = -Math.PI / 2; x.raycast = () => {}; g.add(x); }
+    g.renderOrder = 6; g.visible = false;
+    return g;
+  }
+
+  const lastView = new Float64Array(20);
+  function changed() {
+    const e = cam.matrixWorld.elements, x = [clip.constant, cam.fov, ring.visible ? 1 : 0, ring.position.x + ring.position.z];
+    let ch = dirty;
+    for (let i = 0; i < 16; i++) if (lastView[i] !== e[i]) { lastView[i] = e[i]; ch = true; }
+    for (let i = 0; i < 4; i++) if (lastView[16 + i] !== x[i]) { lastView[16 + i] = x[i]; ch = true; }
+    dirty = false;
+    return ch;
   }
 
   function tick(fixed) {
     const dt = typeof fixed === 'number' ? fixed : Math.min(0.05, clock.getDelta());
-    if (mode === 'walk' && P) walk(dt);
-    else { ctl.update(); cutNow = cutOrbit; }
+    if (fly) stepFly(dt);
+    else if (mode === 'walk' && P) walk(dt);
+    else ctl.update();
+    if (mode === 'walk' && hover && !goal && !fly && ptr.id === null) { const p = pick(...hover); if (p) showRing(p); else ring.visible = false; hover = null; }
+    cutNow = mode === 'walk' ? Infinity : cutOrbit;
     clip.constant = Number.isFinite(cutNow) ? cutNow : 1e6;
+    cam.updateMatrixWorld();
+    if (!changed()) return;                      // nothing moved: keep the last frame, spare the GPU
     const f = cam.getWorldDirection(FWD);
     $('#narrow').setAttribute('transform', `rotate(${(-Math.atan2(f.x, -f.z) * 180 / Math.PI).toFixed(1)})`);
     rr.render(scene, cam);
-  }
-
-  function figure() {
-    const g = new T.Group(), b = new T.Group(); g.add(b);
-    const M = c => new T.MeshStandardMaterial({color: c, roughness: 0.75, metalness: 0});
-    const skin = M(0xe8c3a0), top_ = M(0x2f6db5), legs_ = M(0x35353b), shoe = M(0x1d1d1f), hat = M(0xf2c230), dark = new T.MeshBasicMaterial({color: 0x111111});
-    const add = (geo, mat, x, y, z, p = b) => { const m = new T.Mesh(geo, mat); m.position.set(x, y, z); p.add(m); return m; };
-    const legs = [-1, 1].map(s => { const p = new T.Group(); p.position.set(0.09 * s, 0.86, 0); b.add(p);
-      add(new T.CylinderGeometry(0.068, 0.058, 0.8, 10), legs_, 0, -0.4, 0, p);
-      add(new T.BoxGeometry(0.11, 0.07, 0.24), shoe, 0, -0.83, 0.04, p); return p; });
-    add(new T.CapsuleGeometry(0.17, 0.34, 6, 14), top_, 0, 1.14, 0);
-    const arms = [-1, 1].map(s => { const p = new T.Group(); p.position.set(0.215 * s, 1.40, 0); b.add(p);
-      add(new T.CapsuleGeometry(0.048, 0.44, 4, 8), top_, 0, -0.26, 0, p);
-      add(new T.SphereGeometry(0.052, 10, 8), skin, 0, -0.53, 0.01, p); return p; });
-    add(new T.CylinderGeometry(0.05, 0.06, 0.08, 8), skin, 0, 1.48, 0);
-    add(new T.SphereGeometry(0.11, 20, 16), skin, 0, 1.585, 0);
-    add(new T.SphereGeometry(0.017, 8, 6), dark, -0.04, 1.605, 0.1); add(new T.SphereGeometry(0.017, 8, 6), dark, 0.04, 1.605, 0.1);
-    add(new T.SphereGeometry(0.022, 8, 6), skin, 0, 1.578, 0.112);
-    add(new T.SphereGeometry(0.122, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), hat, 0, 1.63, -0.005);
-    add(new T.CylinderGeometry(0.15, 0.15, 0.014, 24), hat, 0, 1.632, 0.02);
-    const sh = new T.Mesh(new T.CircleGeometry(0.34, 24), new T.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false}));
-    sh.rotation.x = -Math.PI / 2; sh.position.y = 0.03; g.add(sh);
-    g.userData = {legs, arms, body: b};
-    return g;
   }
 
   const capture = (el, e) => { try { el.setPointerCapture(e.pointerId); } catch {} };
@@ -968,7 +1024,7 @@ const V = (() => {
     const cv = $('#cv'), stage = $('#stage');
     $('#m-orbit').addEventListener('click', () => setMode('orbit'));
     $('#m-walk').addEventListener('click', () => setMode('walk'));
-    const restart = () => { spawn(); indoor = isIndoor(); indoorT = 0; cutNow = indoor ? P.feet + 2.3 : top + 50; placeCam(1); };
+    const restart = () => { spawn(); goal = null; ring.visible = false; P.vx = P.vz = 0; enterEye(0.6); };
     $('#s-entrance').addEventListener('click', () => { startAt = 'entrance'; press('#s-entrance', true); press('#s-access', false); restart(); });
     $('#s-access').addEventListener('click', () => { startAt = 'access'; press('#s-entrance', false); press('#s-access', true); restart(); });
     $('#reset').addEventListener('click', () => { if (mode === 'walk') restart(); else { setCut(Infinity, $('#c-all')); view(); } });
@@ -985,51 +1041,58 @@ const V = (() => {
       fullLabel();
     });
     document.addEventListener('fullscreenchange', fullLabel);
+    const seen = () => setTimeout(() => $('#hint').classList.add('gone'), 2500);
     addEventListener('keydown', e => {
       if (mode !== 'walk' || !$('#dlg').open || (e.target instanceof Element && e.target.matches('input,textarea,select'))) return;
-      if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) { keys[e.code] = true; if (e.code.startsWith('Arrow')) e.preventDefault(); }
+      if (/^(Key[WASD]|Arrow|Shift)/.test(e.code)) { keys[e.code] = true; if (e.code.startsWith('Arrow')) e.preventDefault(); if (!e.code.startsWith('Shift')) seen(); }
     });
     addEventListener('keyup', e => { keys[e.code] = false; });
     addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-    cv.addEventListener('pointerdown', e => { if (mode !== 'walk') return; drag.id = e.pointerId; drag.x = e.clientX; drag.y = e.clientY; capture(cv, e); });
-    cv.addEventListener('pointermove', e => {
-      if (mode !== 'walk' || drag.id !== e.pointerId) return;
-      yaw -= (e.clientX - drag.x) * 0.006; pitch = Math.max(-0.6, Math.min(1.2, pitch + (e.clientY - drag.y) * 0.004));
-      drag.x = e.clientX; drag.y = e.clientY;
+    // walk: drag to look (the view follows the hand, a pixel for a pixel), click or tap the floor to walk there
+    cv.addEventListener('pointerdown', e => {
+      if (mode !== 'walk' || fly || ptr.id !== null || e.button > 0) return;
+      Object.assign(ptr, {id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false});
+      capture(cv, e);
     });
-    const up = e => { if (drag.id === e.pointerId) drag.id = null; };
-    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-    const jz = $('#joy'), kn = $('#knob');
-    const jset = e => {
-      const r = jz.getBoundingClientRect(), R0 = r.width / 2 - 14;
-      let x = (e.clientX - r.left - r.width / 2) / R0, y = (e.clientY - r.top - r.height / 2) / R0; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
-      joy.x = x; joy.y = y; kn.style.transform = `translate(${x * R0}px,${y * R0}px)`;
+    cv.addEventListener('pointermove', e => {
+      if (mode !== 'walk') return;
+      if (ptr.id !== e.pointerId) { if (e.pointerType === 'mouse' && ptr.id === null) hover = [e.clientX, e.clientY]; return; }
+      if (!ptr.moved && Math.hypot(e.clientX - ptr.x0, e.clientY - ptr.y0) > 6) { ptr.moved = true; ring.visible = !!goal; stage.classList.add('looking'); }
+      if (!ptr.moved) return;
+      const k = cam.fov * Math.PI / 180 / Math.max(1, cv.clientHeight);
+      yaw += (e.clientX - ptr.x) * k; pitch = clamp(pitch + (e.clientY - ptr.y) * k, -1.3, 1.3);
+      ptr.x = e.clientX; ptr.y = e.clientY;
+    });
+    const up = (e, tap) => {
+      if (ptr.id !== e.pointerId) return;
+      ptr.id = null; stage.classList.remove('looking');
+      if (!tap || ptr.moved || performance.now() - ptr.t0 > 700 || mode !== 'walk') return;
+      const p = pick(e.clientX, e.clientY);
+      if (p) { goal = {x: p.x, z: p.z, stall: 0, hurry: e.shiftKey}; showRing(p); seen(); }
     };
-    jz.addEventListener('pointerdown', e => { joy.id = e.pointerId; capture(jz, e); jset(e); e.preventDefault(); });
-    jz.addEventListener('pointermove', e => { if (joy.id === e.pointerId) jset(e); });
-    const jend = e => { if (joy.id !== e.pointerId) return; joy.id = null; joy.x = joy.y = 0; kn.style.transform = ''; };
-    jz.addEventListener('pointerup', jend); jz.addEventListener('pointercancel', jend);
-    stage.addEventListener('touchstart', () => { if (mode === 'walk' && $('#joy').hidden) { $('#joy').hidden = false; stage.classList.add('coarse'); } }, {passive: true});
+    cv.addEventListener('pointerup', e => up(e, true)); cv.addEventListener('pointercancel', e => up(e, false));
+    cv.addEventListener('pointerleave', () => { hover = null; if (!goal) ring.visible = false; });
   }
 
   function reset() {
     loading++;
     if (rr) rr.setAnimationLoop(null);
-    if (cur && mode === 'walk') setMode('orbit');
+    fly = null; goal = null; ptr.id = null;
+    if (cur && mode === 'walk') { mode = 'orbit'; press('#m-orbit', true); press('#m-walk', false); $('#stage').classList.remove('walking', 'looking'); if (orbitPose) { cam.near = orbitPose.near; cam.far = orbitPose.far; cam.fov = orbitPose.fov; cam.updateProjectionMatrix(); } ctl.enabled = true; }
     $('#prog').hidden = true; $('#vmsg').hidden = true; $('#hud').hidden = true; $('#cv').hidden = true;
     $('#stage').classList.remove('max'); $('#full').textContent = 'Full screen';
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
 
   function cancel(e) { if (mode === 'walk' && !$('#hud').hidden) { e.preventDefault(); setMode('orbit'); return true; } return false; }
-  return {open, reset, cancel, state: () => ({mode, P, yaw, indoor, cut: cutNow, cur: cur && cur.t.id, grid: grid && grid.n}),
+  return {open, reset, cancel, state: () => ({mode, P, yaw, pitch, eye: eyeY, goal, flying: !!fly, ring: ring && ring.visible, cut: cutNow, cur: cur && cur.t.id, grid: grid && grid.n}),
     step: (n, dt = 1 / 30) => { for (let i = 0; i < n; i++) tick(dt); return rr && rr.domElement; },
     // a still of the current view at a fixed size, for the page's posters (web2/posters.py)
     shot: (w, h) => {
       if (!rr || !cur) return null;
       const pr = rr.getPixelRatio();
       rr.setPixelRatio(1); rr.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
-      tick(0);
+      dirty = true; tick(0);
       const url = rr.domElement.toDataURL('image/png');
       rr.setPixelRatio(pr); size();
       return url;
