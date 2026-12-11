@@ -5,6 +5,7 @@
 # <trial>/regrade/{report,reward}.json. Blends in <trial>/style/style.json when style2.sh has made it.
 # The in-run verifier result is left untouched.
 #   usage: regrade2.sh <job_name> [parallel=4]
+#   ONLY=<glob> limits it to matching trial dirs, e.g. ONLY='city-lot-house__*'.
 set -euo pipefail
 JOB=${1:?job name}; P=${2:-4}
 export SRC=$HOME/archbench/src
@@ -37,4 +38,4 @@ one() {
     "$(jq -r '.verifier_result.rewards.reward // "-"' "$d/result.json")" "$(jq -r '.reward' "$d/regrade/reward.json")"
 }
 export -f one
-ls -d "$JOBDIR"/*/ | while read -r d; do [ -f "$d/result.json" ] && echo "$d"; done | xargs -P "$P" -I{} bash -c 'one "$@"' _ {}
+ls -d "$JOBDIR"/${ONLY:-*}/ 2>/dev/null | while read -r d; do [ -f "$d/result.json" ] && echo "$d"; done | xargs -P "$P" -I{} bash -c 'one "$@"' _ {}

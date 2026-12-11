@@ -881,6 +881,12 @@ def _headroom(nav, pts):
     return out, by
 
 
+def _lowest_headroom(hd, hit):
+    """The least clear height over the treads and what is there; (inf, None) when nothing is above."""
+    k = int(np.argmin(hd))
+    return (float(hd[k]), hit[k]) if math.isfinite(hd[k]) else (math.inf, None)
+
+
 def measure_stair(nav, eids, cfg) -> dict:
     """Step-by-step measurement of one stair (a group of touching stair elements)."""
     els = [nav.el_index[e] for e in eids if e in nav.el_index]
@@ -976,10 +982,7 @@ def measure_stair(nav, eids, cfg) -> dict:
                 wmin = min(wmin, ext, f[k] + b[k])
     res["width"] = wmin
     if hpts:
-        hd, hit = _headroom(nav, np.array(hpts))
-        k = int(np.argmin(hd))
-        res["headroom"] = float(min(hd[k], 10.0))
-        res["headroom_by"] = hit[k] if math.isfinite(hd[k]) else None
+        res["headroom"], res["headroom_by"] = _lowest_headroom(*_headroom(nav, np.array(hpts)))
     else:
         res["headroom"] = math.inf
     # steps: riser k leads onto seq[k+1]; its going is that tread's

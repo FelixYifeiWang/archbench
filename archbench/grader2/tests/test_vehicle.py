@@ -166,3 +166,20 @@ def test_a_parked_car_backs_out_the_way_it_came(exit_reachable):
         assert r["found"] and r["length"] == 50.0 and "back along its way in" in V._fmt_res(r)
     else:
         assert not r["found"] and "no room to turn round" in r["reason"]
+
+
+def test_other_car_obstacle_is_keyed_by_where_it_stands(tmp_path):
+    """Two bays side by side along y share a centroid x. Each bay's search must see the other bay's car,
+    not a cached grid holding a car in its own bay (that let a car 'park' in the neighbour's empty bay)."""
+    site = flat_site(30, 30)
+    b = Build()
+    _carport(b, 12.0, 14.0, 18.0, 26.0)
+    sub = b.load(tmp_path / "pair", site)
+    spec = _spec(True)
+    w = V.World(sub, site, V._section(spec, "vehicle"))
+    car_a = w.car.polygon(15.0, 16.0, 0)
+    car_b = w.car.polygon(15.0, 22.0, 0)
+    w.cspace([car_a])
+    w.cspace([car_b])
+    assert w.occ_cur[w.rasterize(car_b)].all()
+    assert not w.occ_cur[w.rasterize(car_a)].any()

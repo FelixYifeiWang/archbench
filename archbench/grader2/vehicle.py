@@ -377,7 +377,8 @@ class World:
 
     def cspace(self, extra=()):
         """(K, ny, nx) bool: a pose with its rear axle in a cell and heading in a bin collides."""
-        key = tuple(sorted(round(p.centroid.x, 2) for p in extra))
+        # keyed by each obstacle's outline: bays side by side can share a centroid x (or y)
+        key = tuple(sorted(tuple(np.round(np.asarray(p.exterior.coords), 2).ravel()) for p in extra))
         if key in self._cs:
             return self._cs[key]
         from scipy.signal import fftconvolve

@@ -2,6 +2,7 @@
 
     infra/gtest.sh python3 -m pytest -q archbench/grader2/tests/test_walk.py
 """
+import math
 import time
 from pathlib import Path
 
@@ -98,6 +99,12 @@ def test_headroom_passes_through_an_overlapping_solid(tmp_path, site):
     nav = SimpleNamespace(scene=RayScene(sub, with_terrain=False), sub=sub)
     d, by = walk._headroom(nav, np.array([[0.5, 0.5, 0.5], [0.5, 0.5, 1.2]]))
     assert d == pytest.approx([1.5, 0.8]) and by == ["OVER", "OVER"]
+
+
+def test_nothing_over_the_stair_reads_open_above():
+    """A ray that meets nothing is no 10 m ceiling: the stair is open above (an outdoor stair)."""
+    assert walk._lowest_headroom(np.array([np.inf, np.inf]), [None, None]) == (math.inf, None)
+    assert walk._lowest_headroom(np.array([np.inf, 1.2, 3.0]), [None, "BM1", "R1"]) == (1.2, "BM1")
 
 
 def test_steep_stair_fails_and_blocks(tmp_path, site):
