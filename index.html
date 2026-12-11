@@ -49,6 +49,7 @@ code{font-size:.92em;overflow-wrap:anywhere}
 .intro{padding-top:clamp(22px,3.5vw,40px);padding-bottom:6px}
 .lede{font-size:17px;color:var(--mute);margin:10px 0 0;max-width:64ch}
 .tally{font-size:17px;margin:10px 0 0;max-width:64ch}.tally b{font-weight:700}
+.rules-notice{font-size:15px;margin:16px 0;padding:12px 16px;border-left:3px solid var(--ink);background:var(--soft);max-width:76ch}
 section{padding:clamp(26px,4vw,48px) 0}
 .sh{display:flex;justify-content:space-between;align-items:baseline;gap:6px 24px;flex-wrap:wrap;border-top:2px solid var(--ink);padding-top:12px;margin-bottom:10px}
 .sh p{margin:0;color:var(--mute);font-size:15px}
@@ -184,6 +185,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
  <h1>AI models design a house</h1>
  <p class="lede">Each model gets a client's brief, a site survey and the local rules, and delivers the house as a 3D model with plans and sections. A deterministic grader reviews it as a building permit would.</p>
  <p class="tally" id="tally" hidden></p>
+ <p class="rules-notice"><b>Drawing and life-safety rule revision, 11 December 2026.</b> Every design shown here was regraded under it (grader v4.0): drawings are measured by six metrics, and a life-safety rule counts only once it is verified for the project. <a href="#updated-metrics">What changed</a> · <a href="https://felixyifeiwang.github.io/archbench/v3.1/">Results under the previous grader (v3.1)</a>.</p>
 </div>
 
 <section id="board"><div class="wrap">
@@ -212,6 +214,35 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 
 <section id="method"><div class="wrap">
  <div class="sh"><h2>Method</h2></div>
+ <details id="updated-metrics" open><summary>Revised drawing and life-safety rules</summary><div class="doc">
+  <p><b>Rule revision: 11 December 2026, implemented in grader v4.0.</b> Every published result was regraded under these rules. Code and brief metrics and the overall category weights remain unchanged. The results under the previous grader (v3.1) are kept <a href="https://felixyifeiwang.github.io/archbench/v3.1/">here</a>.</p>
+  <h4>Drawing: completeness, meaning and accuracy</h4>
+  <p>Drawing remains 10% of the total score. Each metric below is scored from 0 to 1; its weight is a share of the Drawing category.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Metric</th><th>Weight</th><th>How it is measured</th></tr></thead><tbody>
+   <tr><td>Spatial Information Completeness</td><td>20%</td><td>One correctly identified plan per floor; coverage of required walls, columns, openings, stairs and fixed fixtures. Room labels do not replace geometry. Required content comes from the brief, declared design and model together.</td></tr>
+   <tr><td>Cut and Projection Semantics</td><td>20%</td><td>Compare cut, visible and overhead/hidden elements with their line weights, fills, hatches and line types. Cut entities must be distinguishable from projected entities. Equivalent conventions are accepted; black fill is optional and bold lines do not automatically mean load-bearing structure.</td></tr>
+   <tr><td>Geometric Fidelity</td><td>20%</td><td>Compare model-derived cuts with drawing boundaries, wall thicknesses, column sizes, opening widths and positions. Measure precision/recall and dimensional error with declared scale-dependent tolerances. Wall-face separation measures thickness; stroke width expresses graphic hierarchy.</td></tr>
+   <tr><td>Architectural Symbol Correctness</td><td>15%</td><td>Check coverage and geometric correctness of door swings, glazing, stair treads and direction arrows, ramps and guards. A named layer or symbol alone does not prove that the opening or route exists.</td></tr>
+   <tr><td>Cross-View Consistency</td><td>15%</td><td>Check room identities, section cut locations, floor elevations, slabs, roofs, ground and foundations across plans, sections, model and design.json. Sections must correspond to their declared cut locations.</td></tr>
+   <tr><td>Annotation and Legibility</td><td>10%</td><td>Check labels, dimensions, levels, scales and section references for correctness, completeness, text overlap and obstruction of essential geometry. Assess readability at the specified output scale using the source and submitted drawing, not a website thumbnail.</td></tr>
+  </tbody></table></div>
+  <p>An element missing from both model and drawing cannot receive consistency credit. Missing required content scores zero; unavailable measurement evidence is marked <b>not verified</b> and its coverage is stated in the check. All six metrics are implemented and assessed.</p>
+  <p>The brief names no output scale, so the grader declares 1:100 before it measures and sets its tolerances from it: boundaries within 0.05 m, wall thickness exact to 0.02 m (no credit past 0.10 m), opening widths and positions to 0.05 m (none past 0.25 m), and text at least 1.8 mm high on paper (ISO 3098), full credit at 2.5 mm. No plotted sheets are delivered, so legibility is measured on the DXF source at that scale. No section cut is declared either, so each section is located by finding the vertical cut of the model it matches best.</p>
+  <h4>Life safety: verify the rule for this project first</h4>
+  <p>A life-safety requirement can affect the result only when its authoritative source, current edition and amendments, jurisdiction, building use, scope, exceptions and required site inputs match the project. The brief itself is not independent evidence that a soil, flood or hazard value is true.</p>
+  <ul><li><b>Keep</b> sourced, applicable clauses with precise native-unit thresholds and validated measurement methods.</li>
+   <li><b>Do not import</b> another project's thresholds. Establish the destination project's own requirements.</li>
+   <li><b>Exclude unsupported values</b> from life-safety scoring, retaining the diagnostic and reason. Soil limits, flood elevations and wind/seismic/snow inputs require location-matched evidence.</li>
+   <li><b>Separate client constraints</b> from independently verified legal or safety requirements. The Stream brief's 1.5× cantilever backspan is a project constraint, not a universal structural rule.</li></ul>
+  <div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Rule basis</th><th>Exclude until verified</th></tr></thead><tbody>
+   <tr><td>City lot · Bandung</td><td>Applicable SNI and current local requirements. Unsourced Part B stair/guard thresholds remain project requirements.</td><td>Estimated soil capacities, exact seismic site class/spectra, street flood levels, and fixed structural proxies without a verified clause and method. Do not import French or Pennsylvania thresholds.</td></tr>
+   <tr><td>Meadow · Poissy</td><td>Sourced French residential requirements with their exceptions; verify the current technical-standard edition. Unsourced Part B stair/ramp limits remain project requirements.</td><td>Estimated borehole/soil values, wind/snow inputs, parcel hazard exemptions and unverified detailed guard clauses. Do not import Bandung earthquake or Pennsylvania escape-window rules.</td></tr>
+   <tr><td>Stream · Pennsylvania</td><td>Pennsylvania-adopted 2021 IRC and state amendments; preserve stair, guard and egress exceptions and permitted emergency escape alternatives.</td><td>Estimated or conflicting soil values, flood elevations/freeboard, unsupported hazard inputs and cliff restrictions. The 1.5× backspan remains a separate client constraint.</td></tr>
+  </tbody></table></div>
+  <p>Outcomes are <b>pass</b>, <b>fail</b>, <b>not verified</b> or <b>not applicable</b>. A verified life-safety failure rejects the design under that requirement. Missing essential evidence prevents an overall safety pass; removing an unsupported check cannot create a pass or improve a ranking through reduced verification coverage. Not applicable requires evidence of an exemption.</p>
+  <p>How the grader applies this. Each project has an admission table (<a href="https://github.com/FelixYifeiWang/archbench/tree/main/tasks-v2">tasks-v2/&lt;project&gt;/spec/safety.yaml</a>) that records, for every life-safety check, whether it is kept (with its source, clause, units, threshold and applicability), excluded until verified (with the reason), or a project requirement. A kept check that fails is a verified failure and refuses the permit. Excluded checks are still measured and shown, but they do not score and cannot refuse; while any remains, the design's verdict is <b>not verified</b> and it does not pass. Project requirements are listed apart, unscored. Where a load is unverified (snow at Poissy and in Pennsylvania), floors, roofs, columns and walls are checked again without it: failing even then is a verified failure, passing only then is not verified. In Poissy the guard height (CCH R.134-59) is kept and the gap limits (NF P01-012, current edition not read) are excluded. In Pennsylvania a side-hinged door or slider straight out to the yard is accepted as a bedroom's escape opening (IRC R310.1).</p>
+  <p>See the <a href="evaluation-rules.json">machine-readable rule specification</a> and <a href="https://github.com/FelixYifeiWang/archbench/blob/main/tasks-v2/PROVENANCE.md">task provenance</a>. Structural model assumptions and measurement implementations need validation in addition to source verification.</p>
+ </div></details>
  <details><summary>How a design is scored</summary><div class="doc">
   <p>The score is measured, not judged. A design must first pass a gate: a readable <code>design.json</code>, a 3D model with elements, and at least one floor plan. Then six modules measure it:</p>
   <ul><li><b>Walk</b>: a walking simulation on the 3D model. Can a person get from the site access to every room through real door openings and real stairs? Stairs are measured step by step; every edge with a drop is checked for a guard.</li>
@@ -221,8 +252,8 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   <li><b>Program</b>: are the rooms the clients asked for there, and does their furniture fit; do the drawings, the model and the design's own claims agree.</li>
   <li><b>Vehicle</b>: can the clients' car be driven in and out with its real turning circle.</li></ul>
   <p>Then the design is reviewed the way a building permit is, and gets two results, as in Agents' Last Exam: a pass and a score.</p>
-  <ul><li><b>Pass</b>: each requirement of the local rules passes or fails on its worst element (the worst slab, step or room), with no partial credit. One failed life-safety item (structure, falls, stairs, escape, flooding), or more than three failed code items, and the permit is refused. A design passes when it is approved, with or without conditions.</li>
-  <li><b>Score, 0 to 100</b>: a weighted checklist. Life-safety items count for 40%, the other code items 20%, the client's brief 30% and the drawings 10%. A code item counts only when it is fully met; a brief or drawing item keeps its partial score, such as a room 10% smaller than asked.</li></ul>
+  <ul><li><b>Pass</b>: each requirement of the local rules passes or fails on its worst element (the worst slab, step or room), with no partial credit. One verified life-safety failure (structure, falls, stairs, escape), or more than three failed code items, and the permit is refused. A life-safety rule that is not verified for the project withholds the pass (<b>not verified</b>) without refusing it. A design passes when it is approved, with or without conditions.</li>
+  <li><b>Score, 0 to 100</b>: a weighted checklist. Verified life-safety items count for 40%, the other code items 20%, the client's brief 30% and the drawings (six metrics) 10%. A code or life-safety item counts only when it is fully met; a brief or drawing item keeps its partial score, such as a room 10% smaller than asked. A life-safety item the design gives no evidence for counts as not met.</li></ul>
   <p>The leaderboard ranks by pass rate, then by score. A model's score is the mean over the three briefs of its mean per brief; ± is the standard deviation between repeated runs of the same brief, averaged over the briefs.</p>
   <p>A check the grader could not settle, such as a car route search that ran out of time, is listed as not verified and counts neither way. If more than a fifth of the design's own claims (room areas, floor area, height, weight) disagree with the model, the score is capped at 50. A design missing its model or plans scores 0.</p>
   <p>Style is the one place a language model judges: two judges from two providers rate four renders and the plans against the client's own words. Their rating is shown beside the score and is not part of it.</p>
@@ -282,8 +313,8 @@ const short = n => String(n || '').replace(/^claude-/, '').replace(/-2025\d{4}$/
 const taskShort = k => { const w = String(k).split('-')[0]; return w.charAt(0).toUpperCase() + w.slice(1); };
 const CATS = ['life-safety', 'code', 'brief', 'drawings'];
 const CAT_W = {'life-safety': 40, code: 20, brief: 30, drawings: 10};
-const VERDICT = {approved: 'Approved', conditions: 'Approved with conditions', rejected: 'Rejected'};
-const SEV = {'life-safety': 0, code: 1, inconclusive: 2, brief: 3};
+const VERDICT = {approved: 'Approved', conditions: 'Approved with conditions', 'not verified': 'Not verified', rejected: 'Rejected'};
+const SEV = {'life-safety': 0, code: 1, 'not verified': 2, inconclusive: 3, project: 4, brief: 5};
 let D, TASKS, curTask = null, GLB = null;
 
 function md(src) {
@@ -365,7 +396,7 @@ function toggle(i, el) {
   if (!on) return;
   const ts = D.trials.filter(t => t.model === r.model).sort((a, b) => a.task.localeCompare(b.task));
   const rv = ts.some(t => t.review?.verdict);
-  const extra = typeof r.rejected === 'number' ? `<p class="sline">Permit review: ${esc(r.n_passed ?? 0)} of ${esc(r.n_valid ?? 0)} passed (${esc(r.approved ?? 0)} approved, ${esc(r.conditions ?? 0)} with conditions), ${esc(r.rejected)} rejected.</p>` : '';
+  const extra = typeof r.rejected === 'number' ? `<p class="sline">Permit review: ${esc(r.n_passed ?? 0)} of ${esc(r.n_valid ?? 0)} passed (${esc(r.approved ?? 0)} approved, ${esc(r.conditions ?? 0)} with conditions)${r.not_verified ? `, ${esc(r.not_verified)} not verified` : ''}, ${esc(r.rejected)} rejected.</p>` : '';
   box.innerHTML = catBars(k => r.categories?.[k]) + extra + `<div class="scroll"><table><tr><th>Brief</th><th class="r">Score</th>${rv ? '<th>Permit</th>' : ''}<th class="hm">Stop</th><th class="r hm">Turns</th><th class="r">Cost</th><th class="r hm">Min</th><th></th></tr>
     ${ts.map(t => `<tr><td title="${esc(D.tasks[t.task]?.title || t.task)}">${esc(taskShort(t.task))}</td><td class="r">${t.infra ? `<span class="bad">${esc(String(t.infra).replace('provider_refusal', 'refused'))}</span>` : pct(t.score)}</td>${rv ? `<td>${esc(VERDICT[t.review?.verdict] || '')}</td>` : ''}<td class="hm">${esc(t.stop_reason || '')}</td><td class="r hm">${esc(t.turns ?? '–')}</td><td class="r">${money(t.cost_usd)}</td><td class="r hm">${t.duration_s ? Math.round(t.duration_s / 60) : '–'}</td><td>${t.renders?.length || has3D(t) ? `<button class="btn sm" data-t="${esc(t.id)}">Open${has3D(t) ? ' in 3D' : ''}</button>` : ''}</td></tr>`).join('')}</table></div>`;
   box.querySelectorAll('button[data-t]').forEach(b => b.addEventListener('click', () => sheet(b.dataset.t)));
@@ -476,8 +507,10 @@ function reviewHtml(rv) {
     .sort((a, b) => (SEV[a.severity] ?? 3) - (SEV[b.severity] ?? 3));
   const li = c => `<li><span class="sev ${c.severity === 'life-safety' ? 'life' : ''}">${esc(c.severity || '')}</span> ${c.clause ? `<b>${esc(c.clause)}</b> ` : ''}${esc(c.text || '')}${c.group ? ` <span class="mute">(${esc(c.group)})</span>` : ''}</li>`;
   const n = c => cs.filter(x => x.severity === c).length, SHOW = 6;
-  const counts = ['life-safety', 'code'].filter(k => n(k)).map(k => `${n(k)} ${k}`).join(', ');
-  return `<p class="verdict v-${esc(rv.verdict)}">Building control: <b>${esc(VERDICT[rv.verdict] || rv.verdict)}</b>${counts ? ` <span class="mute">(${esc(counts)} failed)</span>` : ''}</p>` +
+  const parts = ['life-safety', 'code'].filter(k => n(k)).map(k => `${n(k)} ${k} failed`);
+  if (n('not verified')) parts.push(`${n('not verified')} life-safety not verified for this project`);
+  const counts = parts.join('; ');
+  return `<p class="verdict v-${esc(String(rv.verdict).replace(' ', '-'))}">Building control: <b>${esc(VERDICT[rv.verdict] || rv.verdict)}</b>${counts ? ` <span class="mute">(${esc(counts)})</span>` : ''}</p>` +
     (cs.length ? `<ul class="cmts">${cs.slice(0, SHOW).map(li).join('')}</ul>` +
       (cs.length > SHOW ? `<details class="more-cmts"><summary>All ${cs.length} comments</summary><ul class="cmts">${cs.slice(SHOW).map(li).join('')}</ul></details>` : '') : '');
 }
@@ -490,7 +523,11 @@ async function sheet(id) {
   if (CUR !== t) return;
   $('#dtitle').textContent = `${short(t.name)} · ${D.tasks[t.task]?.title || t.task}`;
   // info checks never move the score: they are notes for the reviewer, kept apart from where it lost points
-  const lost = (t.checks || []).filter(c => typeof c.score === 'number' && c.severity !== 'info').sort((a, b) => a.score - b.score).slice(0, 10);
+  const UNSCORED = ['info', 'excluded', 'project', 'not-applicable'];
+  const lost = (t.checks || []).filter(c => typeof c.score === 'number' && !UNSCORED.includes(c.severity)).sort((a, b) => a.score - b.score).slice(0, 10);
+  const unver = (t.checks || []).filter(c => c.severity === 'excluded');
+  const proj = (t.checks || []).filter(c => c.severity === 'project');
+  const OUT = {PASS: 'pass', FAIL: 'fail', NOT_VERIFIED: 'not verified', NOT_APPLICABLE: 'not applicable'};
   const info = (t.checks || []).filter(c => c.severity === 'info' && typeof c.score === 'number' && c.score < 1 && c.detail).sort((a, b) => a.score - b.score);
   const notes = Object.entries(t.style?.notes || {}).filter(([, v]) => v);
   const ix = GLB?.trials?.[t.id];
@@ -500,6 +537,8 @@ async function sheet(id) {
     ${catBars(k => t.review?.categories?.[k])}
     ${judged(t).length ? `<h4>What the style judges saw</h4><p class="key">Drawn by the grader for the two style judges: coloured by material, without the surroundings, so they look unlike the 3D view.</p><div class="imgs">${judged(t).map(f => `<img loading="lazy" alt="${esc(f)}" src="${esc(img(t, f))}">`).join('')}</div>` : ''}
     ${lost.length ? `<h4>Where it lost most</h4><div class="scroll"><table class="stack"><thead><tr><th>Check</th><th class="r">Score</th><th>Detail</th></tr></thead><tbody>${lost.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${pct(c.score)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${unver.length ? `<details class="more-cmts"><summary>Life safety not verified for this project: ${unver.length} check${unver.length > 1 ? 's' : ''} (measured, not scored)</summary><div class="scroll"><table class="stack"><thead><tr><th>Check</th><th>Why not verified</th><th>What it measured</th></tr></thead><tbody>${unver.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.admission?.reason || '')}</td><td>${esc(OUT[c.admission?.diagnostic] ? OUT[c.admission.diagnostic] + ': ' : '')}${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+    ${proj.length ? `<details class="more-cmts"><summary>Project requirements: ${proj.length} (the clients' own rules, not scored)</summary><div class="scroll"><table class="stack"><thead><tr><th>Requirement</th><th>Result</th><th>Detail</th></tr></thead><tbody>${proj.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(OUT[c.outcome] || '')}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
     ${info.length ? `<details class="more-cmts"><summary>Not scored: ${info.length} note${info.length > 1 ? 's' : ''} for the reviewer</summary><div class="scroll"><table class="stack"><thead><tr><th>Note</th><th>Detail</th></tr></thead><tbody>${info.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
     ${notes.length ? `<h4>Style judges</h4>${notes.map(([j, v]) => `<p><b>${esc(j.split('/')[1] || j)}</b>: ${esc(v)}</p>`).join('')}` : ''}`;
   const pic = poster(t);
@@ -1113,7 +1152,8 @@ function init(data) {
     $('#tally').hidden = false;
     const passed = n('approved') + n('conditions');
     $('#tally').innerHTML = `Of ${rv.length} designs, <b>${passed} passed the permit review</b>` +
-      (passed ? ` (${n('approved')} approved, ${n('conditions')} with conditions)` : '') + `; ${n('rejected')} were rejected. ` +
+      (passed ? ` (${n('approved')} approved, ${n('conditions')} with conditions)` : '') +
+      (n('not verified') ? `; ${n('not verified')} had no verified failure but were not verified on every life-safety rule` : '') + `; ${n('rejected')} were rejected. ` +
       'The score, 0 to 100, is the share of the requirements a design meets, weighted by how much they matter.';
   }
   board(); briefs(); gallery(); trialsTable(); calibration(); scatter(); scatterRO.observe(sv);
