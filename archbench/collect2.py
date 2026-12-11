@@ -79,10 +79,15 @@ def _infra(exc_type: str | None, stop_reason: str | None, exc_text: str = "") ->
 def _trim_checks(report: dict) -> list[dict]:
     out = []
     for c in report.get("checks", []):
+        adm = c.get("admission") or {}
         out.append({"name": c.get("name"), "group": c.get("group"), "score": c.get("score"),
                     "severity": c.get("severity"), "passed": c.get("passed"),
                     "detail": (c.get("detail") or "")[:CHECK_DETAIL_CHARS],
-                    **({"value": c["value"]} if isinstance(c.get("value"), (int, float, str)) else {})})
+                    **({"value": c["value"]} if isinstance(c.get("value"), (int, float, str)) else {}),
+                    # grader v4.0: life-safety outcome and why the rule is (not) admitted for this project
+                    **({"outcome": c["outcome"]} if c.get("outcome") else {}),
+                    **({"admission": {k: str(adm[k])[:240] for k in ("source", "clause", "threshold", "reason",
+                                                                       "diagnostic") if adm.get(k)}} if adm else {})})
     return out
 
 
@@ -90,8 +95,8 @@ def _trim_review(rv: dict | None) -> dict | None:
     """The plan-review verdict and its comments (grader v3), short enough for the page."""
     if not isinstance(rv, dict) or not rv.get("verdict"):
         return None
-    keep = ("verdict", "passed", "life_safety_failed", "code_failed", "categories", "quality", "regulations_passed",
-            "brief", "drawings")
+    keep = ("verdict", "passed", "life_safety_failed", "code_failed", "life_safety_not_verified", "categories",
+            "quality", "regulations_passed", "brief", "drawings")
     out = {k: rv.get(k) for k in keep if k in rv}
     out["comments"] = [{k: (c.get(k) or "")[:CHECK_DETAIL_CHARS] if k == "text" else c.get(k)
                         for k in ("severity", "group", "clause", "source", "text")}
@@ -148,7 +153,10 @@ def trial_record(tdir: Path, job: str, web: Path) -> dict | None:
         "score_banded": None if infra else report.get("score_banded"),
         "passed": None if infra else bool((report.get("review") or {}).get("passed", False)),
         "grader_version": report.get("grader_version"),
+        "rules": report.get("rules"),
         "review": None if infra else _trim_review(report.get("review")),
+        "safety": None if infra or not report.get("safety") else {
+            k: report["safety"].get(k) for k in ("outcomes", "verified_failures", "pass_withheld")},
         "components": report.get("components", {}),
         "core": report.get("core"), "honesty_cap": report.get("honesty_cap_applied", False),
         "gate": report.get("gate"), "counts": report.get("counts"),
@@ -229,6 +237,7 @@ def leaderboard(trials: list[dict], tasks: list[str]) -> list[dict]:
             "cost_total": round(sum(r["costs"]), 4) if r["costs"] else None,
             "minutes_per_trial": round(minutes / 60, 1) if minutes is not None else None,
             **({"approved": r["verdicts"].count("approved"), "conditions": r["verdicts"].count("conditions"),
+                "not_verified": r["verdicts"].count("not verified"),
                 "rejected": r["verdicts"].count("rejected")} if r["verdicts"] else {}),
         })
     # pass rate first (the permit), then the score, as Agents' Last Exam ranks pass rate before score
@@ -278,6 +287,8 @@ def collect(jobs_dir: Path, jobs: list[str], tasks_src: Path, web: Path,
         "trials": trials,
         "calibration": _read(calibration) if calibration else None,
         "notice": notice,  # a line the page shows above the results, e.g. a re-run still pending
+        "grader_versions": sorted({str(t.get("grader_version")) for t in trials if t.get("grader_version")}),
+        "rules": sorted({t["rules"] for t in trials if t.get("rules")}),
     }
     (web / "results.json").write_text(json.dumps(data, indent=1))
     return data

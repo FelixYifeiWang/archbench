@@ -47,8 +47,12 @@ Unsupported soil, flood and hazard inputs are excluded until verified; client-ad
 separate project requirements. Missing essential evidence is not a safety pass. Code and brief metrics
 and category weights are unchanged.
 
-This is a **specification revision awaiting grader implementation and regrading**. The results page
-labels that status explicitly; existing scores and verdicts still use their original grader version.
+Implemented in grader v4.0 (`archbench/grader2/safety.py`, `archbench/grader2/drawings.py`) and applied to
+every published result. Each project's `tasks-v2/<project>/spec/safety.yaml` admits its life-safety checks: kept
+(source, clause, units, threshold, applicability), excluded until verified (reason), or a project requirement.
+Only a verified failure refuses the permit; an excluded check withholds the pass (verdict "not verified"). The
+drawings are measured at a declared 1:100. Results under the previous grader (v3.1) stay online at
+<https://felixyifeiwang.github.io/archbench/v3.1/>.
 
 `tasks-v2/` holds three briefs, each on a real site with its local rules:
 

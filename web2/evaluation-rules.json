@@ -1,7 +1,9 @@
 {
   "id": "updated-metrics-2026-12-11",
-  "status": "Specification revision; grader implementation and regrading pending",
-  "results_regraded": false,
+  "status": "Implemented in grader v4.0; every published result regraded under it on 2026-12-11",
+  "results_regraded": true,
+  "grader_version": "4.0",
+  "implementation": {"life_safety": "archbench/grader2/safety.py with tasks-v2/<project>/spec/safety.yaml", "drawings": "archbench/grader2/drawings.py", "previous_results": "https://felixyifeiwang.github.io/archbench/v3.1/"},
   "scope": "Drawing and life-safety rules only. Existing code and brief metrics and category weights are unchanged.",
   "category_weights": {"life-safety": 0.4, "code": 0.2, "brief": 0.3, "drawings": 0.1},
   "drawings": {

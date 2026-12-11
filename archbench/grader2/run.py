@@ -43,7 +43,7 @@ if __package__ in (None, ""):  # run as a script (python3 -I .../grader2/run.py)
 
 from .model import Check, clamp01, load_submission  # noqa: E402
 
-MODULES = ("program", "walk", "light", "structure", "rules", "vehicle")
+MODULES = ("program", "walk", "light", "structure", "rules", "vehicle", "drawings")
 DEFAULT_WEIGHTS = {"walk": 0.16, "light": 0.13, "structure": 0.16, "rules": 0.12, "program": 0.18,
                    "vehicle": 0.05, "drawings": 0.12}
 DEFAULT_STYLE_WEIGHT = 0.08
@@ -92,8 +92,8 @@ CATEGORY_WEIGHTS = {"life-safety": 0.40, "code": 0.20, "brief": 0.30, "drawings"
 
 def severity(c: Check) -> str:
     """The check's severity: its module's, or from the table and its source."""
-    if c.severity in SAFETY_SEVERITIES or (c.outcome and c.severity == "life-safety"):
-        return c.severity        # set by the life-safety admission (safety.py)
+    if c.severity in SAFETY_SEVERITIES or c.severity == "info" or (c.outcome and c.severity == "life-safety"):
+        return c.severity        # set by the life-safety admission (safety.py), or a check made a note
     if c.weight <= 0 or "(informative)" in c.name:
         return "info"
     if c.name.endswith("module failed to run"):
@@ -208,6 +208,12 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
             checks.append(Check(f"{name}: module failed to run", name, 0.0, str(exc)[:200]))
         report["timings_s"][name] = round(time.time() - t, 1)
 
+    # ---- rule revision 2026-12-11: the six drawing metrics (drawings.py) replace the v3.1 drawing checks, which
+    # stay in the report as notes for the reviewer
+    if any(c.group == "drawings" for c in checks):
+        for c in checks:
+            if c.group in ("consistency", "completeness"):
+                c.severity = "info"
     # ---- rule revision 2026-12-11: admit each life-safety requirement for this project (spec safety table)
     safety = safety_gate.apply(checks, spec, severity, len(sub.spaces))
     if safety is not None:
