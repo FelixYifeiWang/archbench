@@ -80,6 +80,7 @@ light:
       source: regulations A
       weight: 1.0
       types: [bedroom]
+      potential_bedrooms: true  # a study or store room built as a bedroom (door, window, bed fits) is a sleeping room
       area_m2: 0.53             # 5.7 ft2 net clear opening
       area_ground_m2: 0.46      # 5.0 ft2 when the sill is within 44 in of the grade outside
       height_m: 0.61            # 24 in
@@ -94,3 +95,7 @@ light:
       target_h: 3.0             # the sunniest outdoor space: >= 3 h of sun ("sun on the rocks")
       shade_max_h: 1.0          # and at least one outdoor space in shade (<= 1 h)
       height: 0.5
+    room_labels:                # review practice: a room is read by how it is built, not only by its label
+      title: room labels match the rooms (informative)
+      source: review
+      weight: 0                 # reported, not scored; where a rule covers sleeping rooms, see potential_bedrooms

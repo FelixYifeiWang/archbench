@@ -33,6 +33,10 @@ FREE, BUILDING, GROUND, OTHER = 0, 1, 2, 3      # what ended a ray: nothing (or 
 EPS = 1e-3
 GOLDEN = math.pi * (3 - math.sqrt(5))
 
+# labels a plan reviewer reads as possible bedrooms when the room is built like one (laundries, pantries,
+# dressing and plant rooms have a use of their own and are left out)
+POTENTIAL_BEDROOM_TYPES = ("study", "workroom", "family_room", "storage", "other")
+
 DEFAULTS = {
     "glass_transmittance": 0.7,   # light transmittance of one glazing element (a double-glazed unit)
     "pane_merge_m": 0.3,          # hits on the same glazing element closer than this are one crossing
@@ -477,6 +481,8 @@ class Ctx:
         self._up: dict = {}
         self._facets = None
         self._assign = None
+        self._topo = None
+        self._bedfeat: dict = {}
         self.timings: dict = {}
 
     def trace(self, o, d, **kw):
@@ -495,6 +501,54 @@ class Ctx:
             if r.type in exclude or users is not None and r.sp.user not in users:
                 continue
             out.append(r)
+        return out
+
+    # ---- what a room is, read from how it is built (as a plan reviewer reads a 'study' that is a bedroom)
+    @property
+    def topo(self):
+        if self._topo is None:
+            from .program import Topology
+            self._topo = Topology(self.sub)
+        return self._topo
+
+    def _walked_through(self, sid) -> bool:
+        """True when some room beside this one can only be reached through it."""
+        import networkx as nx
+
+        g = self.topo.g
+        nb = [n for n in g.neighbors(sid) if g.edges[sid, n]["kind"] in ("door", "open")]
+        if len(nb) < 2:
+            return False
+        rest = g.subgraph([n for n in g.nodes if n != sid])
+        return any(not nx.has_path(rest, nb[0], b) for b in nb[1:])
+
+    def bedroom_features(self, room) -> dict:
+        """doors and open sides to other rooms, an exterior window, room for a single bed, walked through."""
+        f = self._bedfeat.get(room.id)
+        if f is None:
+            from .program import DEFAULT_FURNITURE, Item, pack
+
+            g = self.topo.g
+            kinds = [g.edges[room.id, n]["kind"] for n in g.neighbors(room.id)] if room.id in g else []
+            b = DEFAULT_FURNITURE["bed_single"]
+            bed = Item("bed_single", float(b["w"]), float(b["d"]), tuple(float(v) for v in b["clear"]))
+            f = {"doors": kinds.count("door"), "open": kinds.count("open"), "window": bool(self.windows(room)),
+                 "bed": pack(room.poly, [bed])[0] == 1, "through": self._walked_through(room.id)}
+            self._bedfeat[room.id] = f
+        return f
+
+    def potential_bedrooms(self, p) -> list:
+        """Rooms not labelled bedroom that work as one: closed by doors (one or two, not a way through to
+        another room), an exterior window, room for a single bed and its access, at least min_area m2."""
+        types = set(p.get("potential_types", POTENTIAL_BEDROOM_TYPES))
+        a_min = float(p.get("potential_min_area_m2", 6.5))
+        out = []
+        for r in self.rooms_of(types=types, enclosed=True):
+            if r.area < a_min:
+                continue
+            f = self.bedroom_features(r)
+            if f["doors"] >= 1 and not f["open"] and f["window"] and f["bed"] and not f["through"]:
+                out.append(r)
         return out
 
     def undrawn_of(self, types=None, enclosed=None, exclude=(), users=None):
@@ -1368,6 +1422,8 @@ def check_escape_windows(ctx, p):
     Hn, Wn, Sn = float(p.get("height_m", 0.61)), float(p.get("width_m", 0.51)), float(p.get("sill_max_m", 1.12))
     F = ctx.facets
     rooms = ctx.rooms_of(types=types, enclosed=True)
+    usable = [r for r in ctx.potential_bedrooms(p) if r not in rooms] if p.get("potential_bedrooms") else []
+    rooms += usable
     miss = ctx.undrawn_of(types=types, enclosed=True)
     if not rooms and not miss:
         return 1.0, None, "no sleeping rooms"
@@ -1387,10 +1443,34 @@ def check_escape_windows(ctx, p):
                 best = s
                 bdesc = f"{ctx.scene.ids[e]}: open {area:.2f} m2, {W:.2f} x {H:.2f} m x {o:g}, sill {sill:.2f}"
         rows.append((r, best))
-        notes.append(f"{r.id} {bdesc}")
+        notes.append(f"{r.id} ({r.type}, usable as a bedroom) {bdesc}" if r in usable else f"{r.id} {bdesc}")
     det = (f"best glazing per sleeping room against {A} m2 ({Ag} at ground), {Hn} m high, {Wn} m wide, sill <= {Sn} m: "
            + "; ".join(notes[:6]) + _undrawn_note(miss))
     return _mean(rows, miss, by_area=False), float(np.mean([s for _, s in rows])) if rows else 0.0, det
+
+
+def check_room_labels(ctx, p):
+    """Informative: where a room's label and the way it is built disagree. A bedroom needs an exterior window,
+    a door and room for a bed; a study or store room with all three is read as a bedroom."""
+    beds = ctx.rooms_of(types={"bedroom"}, enclosed=True)
+    others = ctx.rooms_of(types=set(p.get("potential_types", POTENTIAL_BEDROOM_TYPES)), enclosed=True)
+    notes = []
+    for r in beds:
+        f = ctx.bedroom_features(r)
+        lack = [("no exterior window", f["window"]), ("open to the next room" if f["open"] else "no door",
+                                                       f["doors"] >= 1 and not f["open"]), ("no room for a bed", f["bed"])]
+        lack = [w for w, ok in lack if not ok]
+        if lack:
+            notes.append(f"{r.id} labelled bedroom: {', '.join(lack)}")
+    for r in ctx.potential_bedrooms(p):
+        notes.append(f"{r.id} {r.type} can be used as a bedroom (a door, a window, a bed fits, {r.area:.1f} m2)")
+    n = len(beds) + len(others)
+    if not n:
+        return 1.0, 0, "no bedrooms or studies, workrooms, family or store rooms drawn"
+    det = (f"{n - len(notes)} of {n} bedrooms, studies, workrooms, family and store rooms are built as their labels "
+           f"say" + ("; " + "; ".join(notes[:8]) + (f"; and {len(notes) - 8} more" if len(notes) > 8 else "")
+                     if notes else ""))
+    return 1.0 - len(notes) / n, len(notes), det
 
 
 def check_cross_ventilation(ctx, p):
@@ -1504,6 +1584,7 @@ CHECKS = {
     "privacy": check_privacy,
     "rain_shelter": check_rain_shelter,
     "escape_windows": check_escape_windows,
+    "room_labels": check_room_labels,
     "cross_ventilation": check_cross_ventilation,
     "low_sill_guards": check_low_sill_guards,
 }

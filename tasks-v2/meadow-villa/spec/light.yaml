@@ -96,3 +96,7 @@ light:
       sill_m: 0.90
       guard_top_m: 1.00
       reach_m: 0.3
+    room_labels:                # review practice: a room is read by how it is built, not only by its label
+      title: room labels match the rooms (informative)
+      source: review
+      weight: 0                 # reported, not scored; where a rule covers sleeping rooms, see potential_bedrooms

@@ -76,11 +76,11 @@ def _wall(r: RoomBox, side, z, t):
     return trimesh.util.concatenate(parts)
 
 
-def build_house(out: Path, rooms, levels=None, t=0.2, roof=True, overhang=None, extras=()):
+def build_house(out: Path, rooms, levels=None, t=0.2, roof=True, overhang=None, extras=(), doors=None):
     """Write model.glb, design.json and plans/<level>.dxf; return the output folder.
 
     levels: {level id: floor elevation}; overhang: {side: metres the roof slab sticks out};
-    extras: (id, type, trimesh, meta) added as they are.
+    extras: (id, type, trimesh, meta) added as they are; doors: {level id: [door lines on the plan]}.
     """
     import ezdxf
     import trimesh
@@ -131,6 +131,8 @@ def build_house(out: Path, rooms, levels=None, t=0.2, roof=True, overhang=None, 
             msp.add_lwpolyline([(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)], close=True,
                                dxfattribs={"layer": "A-ROOM"})
             msp.add_text(r.id, dxfattribs={"layer": "A-ROOM", "insert": ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)})
+        for line in (doors or {}).get(lid, []):
+            msp.add_lwpolyline(line, dxfattribs={"layer": "A-DOOR"})
         doc.saveas(out / "plans" / f"{lid}.dxf")
     return out
 

@@ -90,6 +90,53 @@ def test_escape_window_size_and_sill(tmp_path):
     assert high.score < 0.6, high.detail
 
 
+# A hall (west) and a 3.6 x 4 m room (east) with a door line across the 0.4 m gap between their walls.
+DOOR = {"L0": [[(22.9, 22.0), (23.5, 22.0)]]}
+SMALL = Win("N", 1.0, 1.6, 1.0, 1.6)       # 0.6 x 0.6 m on the north wall, half openable: too small to escape through
+
+
+def _hall_and(typ, wins, extra=()):
+    hall = RoomBox("H1", "hall", 20.0, 20.0, 23.0, 24.0, windows=[Win("W", 1.0, 2.0, 0.9, 2.1)])
+    return [hall, RoomBox("S02", typ, 23.4, 20.0, 27.0, 24.0, windows=list(wins)), *extra]
+
+
+def test_study_with_a_door_a_window_and_room_for_a_bed_is_a_sleeping_room(tmp_path):
+    """A plan reviewer reads such a 'study' as a possible bedroom: the sleeping-room egress rule applies."""
+    chk = {"escape_windows": {"potential_bedrooms": True}}
+    esc = grade(tmp_path / "a", _hall_and("study", [SMALL]), chk, doors=DOOR)["escape_windows"]
+    assert esc.score < 0.5 and "S02 (study, usable as a bedroom)" in esc.detail, esc.detail
+
+
+def test_sleeping_room_rules_cover_labelled_bedrooms_unless_asked(tmp_path):
+    esc = grade(tmp_path / "a", _hall_and("study", [SMALL]), {"escape_windows": {}}, doors=DOOR)["escape_windows"]
+    assert esc.score == 1.0 and "no sleeping rooms" in esc.detail, esc.detail
+
+
+@pytest.mark.parametrize("wins,doors", [([], DOOR), ([SMALL], {})])
+def test_a_room_without_a_window_or_a_door_is_no_bedroom(tmp_path, wins, doors):
+    chk = {"escape_windows": {"potential_bedrooms": True}}
+    esc = grade(tmp_path / "a", _hall_and("study", wins), chk, doors=doors)["escape_windows"]
+    assert esc.score == 1.0, esc.detail
+
+
+def test_a_room_walked_through_to_reach_another_is_no_bedroom(tmp_path):
+    inner = RoomBox("S03", "storage", 27.4, 20.0, 30.0, 24.0)
+    doors = {"L0": DOOR["L0"] + [[(26.9, 22.0), (27.5, 22.0)]]}
+    chk = {"escape_windows": {"potential_bedrooms": True}}
+    esc = grade(tmp_path / "a", _hall_and("study", [SMALL], [inner]), chk, doors=doors)["escape_windows"]
+    assert esc.score == 1.0, esc.detail
+
+
+def test_room_labels_are_read_against_the_rooms(tmp_path):
+    chk = {"room_labels": {"weight": 0}}
+    study = grade(tmp_path / "a", _hall_and("study", [SMALL]), chk, doors=DOOR)["room_labels"]
+    dark = grade(tmp_path / "b", _hall_and("bedroom", []), chk, doors=DOOR)["room_labels"]
+    good = grade(tmp_path / "c", _hall_and("bedroom", [SMALL]), chk, doors=DOOR)["room_labels"]
+    assert "S02 study can be used as a bedroom" in study.detail and study.value == 1, study.detail
+    assert "S02 labelled bedroom: no exterior window" in dark.detail and dark.value == 1, dark.detail
+    assert good.value == 0 and good.score == 1.0, good.detail
+
+
 def test_cross_ventilation_needs_two_sides(tmp_path):
     chk = {"cross_ventilation": {"types": ["living"]}}
     two = grade(tmp_path / "a", room(wins=[SOUTH_1_5, Win("N", 1.0, 2.0, 0.9, 2.1)]), chk)["cross_ventilation"]
