@@ -187,3 +187,19 @@ def test_task_specs_run(tmp_path, task, at):
         print(f"  {c.name}: {c.score:.2f} | {c.detail[:240]}")
         assert "error" not in c.detail.lower(), c.detail
     assert out[0].name.startswith("Reach on foot")
+
+
+def test_guard_height_and_gaps_apart_when_their_sources_differ(tmp_path, site):
+    """meadow-villa: the height (CCH R.134-59) and the gaps (NF P01-012) are admitted apart (split_gaps)."""
+    spec = {"walk": dict(SPEC["walk"], guards=dict(SPEC["walk"]["guards"], split_gaps=True))}
+    sub = two_levels(terrace=True, terrace_guard=1.0).load(tmp_path / "a", site)
+    c = {x.name: x for x in walk.run(sub, site, spec)}
+    assert c["Guards at drops"].score > 0.95, c["Guards at drops"].detail
+    assert "without gaps" not in c["Guards at drops"].detail
+    gap = c["Guard openings (gaps)"]
+    assert gap.score == pytest.approx(1.0) and "lets a sphere through" in gap.detail
+    low = two_levels(terrace=True, terrace_guard=0.7).load(tmp_path / "b", site)
+    c = {x.name: x for x in walk.run(low, site, spec)}
+    assert c["Guards at drops"].score < 0.3, c["Guards at drops"].detail
+    joint = {x.name: x for x in walk.run(low, site, SPEC)}      # without the split: one check, as before
+    assert "Guard openings (gaps)" not in joint and joint["Guards at drops"].score < 0.3

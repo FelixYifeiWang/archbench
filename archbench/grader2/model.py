@@ -62,6 +62,11 @@ class Check:
     source: str = ""      # where the requirement comes from: "brief", "site", "regulations A", "regulations B"
     passed: bool | None = None   # the requirement fully met (worst case governs); None: run.py decides from score
     severity: str = ""    # "life-safety", "code", "brief", "drawings"; empty: run.py decides
+    # Rule revision 2026-12-11 (safety.py): life-safety outcome and rule admission
+    outcome: str = ""     # "PASS", "FAIL", "NOT_VERIFIED", "NOT_APPLICABLE"
+    disposition: str = ""  # "keep", "exclude", "project" (spec safety table)
+    admission: dict | None = None   # source, clause, units, threshold, applicability, exceptions, reason
+    verified: dict | None = None    # the same check re-run with the unverified inputs taken out
 
     def as_dict(self) -> dict:
         d = {"name": self.name, "group": self.group, "score": round(float(clamp01(self.score)), 4),
@@ -70,6 +75,14 @@ class Check:
             d["passed"] = bool(self.passed)
         if self.severity:
             d["severity"] = self.severity
+        if self.outcome:
+            d["outcome"] = self.outcome
+        if self.disposition:
+            d["disposition"] = self.disposition
+        if self.admission:
+            d["admission"] = self.admission
+        if self.verified:
+            d["verified"] = {k: (v[:400] if isinstance(v, str) else v) for k, v in self.verified.items()}
         if self.value is not None and np.isfinite(self.value):
             d["value"] = round(float(self.value), 4)
         if self.source:

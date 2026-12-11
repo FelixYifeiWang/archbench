@@ -359,3 +359,36 @@ def test_four_hundred_square_metre_house_runs_quickly(tmp_path):
     assert dt < 60
     assert find(cs, "Load path").score == pytest.approx(1.0)
     assert not any(n.endswith("check failed") for n in cs)
+
+
+# ---------------------------------------------------------------- rule revision 2026-12-11: unverified snow
+def roof_span(tmp_path, span, thick):
+    site = make_site("meadow")
+    els = [el("WA", "wall", "concrete", box(20, 20, 0.0, 20.2, 24, 3.0)),
+           el("WB", "wall", "concrete", box(20.2 + span, 20, 0.0, 20.4 + span, 24, 3.0)),
+           el("RF", "roof", "concrete", box(20, 20, 3.0, 20.4 + span, 24, 3.0 + thick))]
+    return write_submission(tmp_path, els, site, levels=L01), site
+
+
+def test_without_unverified_loads_there_is_no_rerun(tmp_path):
+    sub, site = roof_span(tmp_path, 4.0, 0.2)
+    spec = spec_for("meadow-villa", unverified_loads=[])
+    assert find(checks(sub, site, spec), "Bending").verified is None
+
+
+def test_member_checks_rerun_without_the_unverified_snow(tmp_path):
+    sub, site = roof_span(tmp_path, 4.0, 0.2)
+    spec = spec_for("meadow-villa")
+    assert spec["structure"]["unverified_loads"] == ["snow"]
+    full = structure.load_takedown(sub, site, spec)
+    cfg_v = structure._verified_cfg(structure._cfg(spec), ["snow"])
+    assert full.totals["snow_kN"] > 0
+    assert structure._takedown(full.model, full.supports, sub, cfg_v).totals["snow_kN"] == 0.0
+    b = find(checks(sub, site, spec), "Bending")
+    assert b.verified["loads_excluded"] == ["snow"] and b.verified["passed"] is True, b.verified
+
+
+def test_a_slab_too_thin_for_its_own_weight_fails_without_the_snow(tmp_path):
+    sub, site = roof_span(tmp_path, 12.0, 0.10)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.verified["passed"] is False and b.verified["score"] < 0.5, b.verified

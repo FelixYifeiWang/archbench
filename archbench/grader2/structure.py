@@ -1186,7 +1186,53 @@ def run(sub, site, spec) -> list:
         except Exception as exc:
             checks.append(Check(f"{name}: check failed", GROUP, 0.0, f"{type(exc).__name__}: {exc}"[:300],
                                 wt(name, w if w is not None else 1.0)))
+    _verified_rerun(td, sub, site, cfg, checks)
     return checks
+
+
+# Member checks whose demand includes loads that the spec may mark unverified (structure.unverified_loads)
+LOAD_DEPENDENT = ("Bending strength of floors and roofs", "Shear and punching of floors and roofs",
+                  "Columns and walls in compression", "Deflection of floors and roofs")
+
+
+def _verified_cfg(cfg: dict, loads) -> dict:
+    """The structure config with the unverified loads taken out (only snow is a separate load component)."""
+    v = copy.deepcopy(cfg)
+    if "snow" in loads:
+        v["snow"] = dict(v.get("snow") or {}, ground_kPa=0.0, min_kPa=0.0, flat_extra_kPa=0.0)
+    return v
+
+
+def _verified_rerun(td: Takedown, sub, site, cfg, checks: list) -> None:
+    """Rule revision 2026-12-11: when a load input is unverified for this site (structure.unverified_loads), the
+    member checks are run again with that load taken out. Removing a load only lowers the demand, so a member
+    that fails without it fails for certain (a verified failure); one that passes is not verified, because the
+    load that was taken out may still govern. The result goes on each check's `verified`; safety.py decides."""
+    loads = [str(x) for x in (cfg.get("unverified_loads") or [])]
+    if not loads:
+        return
+    targets = [c for c in checks if c.name in LOAD_DEPENDENT]
+    if not targets:
+        return
+    try:
+        cfg_v = _verified_cfg(cfg, loads)
+        td_v = _takedown(td.model, td.supports, sub, cfg_v)        # same geometry and supports, fewer loads
+        alt = {c.name: c for c in _check_spans(td_v, sub, site, cfg_v) or [] if c is not None}
+        comp = _check_compression(td_v, sub, site, cfg_v)
+        if comp is not None:
+            alt[comp.name] = comp
+    except Exception as exc:
+        for c in targets:
+            c.verified = {"loads_excluded": loads, "error": f"{type(exc).__name__}: {exc}"[:200]}
+        return
+    for c in targets:
+        v = alt.get(c.name)
+        if v is None:
+            c.verified = {"loads_excluded": loads, "error": "not produced without those loads"}
+            continue
+        ok = bool(v.passed) if v.passed is not None else v.score >= 0.999
+        c.verified = {"loads_excluded": loads, "passed": ok, "score": round(float(v.score), 4),
+                      "detail": v.detail[:400]}
 
 
 def _na(name: str, detail: str, source: str = "regulations A") -> Check:

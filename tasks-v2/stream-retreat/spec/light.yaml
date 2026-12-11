@@ -86,6 +86,7 @@ light:
       height_m: 0.61            # 24 in
       width_m: 0.51             # 20 in
       sill_max_m: 1.12          # 44 in
+      doors: true               # IRC R310.1 (2021): a side-hinged door or slider straight out to the yard is an escape opening (rules 2026-12-11)
     sun_and_shade:              # B priority 3 and "Outdoor living: ... some in sun and some in shade"
       kind: sun_outdoor
       source: brief

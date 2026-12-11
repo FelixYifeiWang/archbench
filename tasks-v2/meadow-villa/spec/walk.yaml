@@ -48,6 +48,7 @@ walk:
     height_thick: 0.80          #      or 0.80 m where the parapet is at least 0.50 m thick"
     thick_min: 0.50
     gaps: [[0.80, 0.11], [99, 0.18]]   # RA: "Gaps in a guard: under 0.11 m up to 0.80 m height, and under 0.18 m above"
+    split_gaps: true            # rules 2026-12-11: height (CCH R.134-59) and gaps (NF P01-012) are admitted apart (safety.yaml)
 
   routes:
     - name: staff, deliveries and cars kept out of the family's rooms

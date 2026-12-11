@@ -1,0 +1,83 @@
+# safety.py (grader v4.0): life-safety admission for meadow-villa, rule revision 2026-12-11
+# (web2/evaluation-rules.json, projects.meadow-villa). Status letters from tasks-v2/PROVENANCE.md:
+# P primary text read, S secondary source, E estimate or not verified.
+safety:
+  id: updated-metrics-2026-12-11
+  basis: "Poissy, Yvelines, France: French residential requirements (CCH) and Eurocodes with their national annexes"
+  requirements:
+    - check: Load path to the ground
+      disposition: keep
+      source: "NF EN 1990 / NF EN 1991-1-1 with French NA (S); structural mechanics"
+      clause: "every element's weight and imposed load reaches the ground through supporting elements"
+      units: kN
+      threshold: "100% of the load carried to the ground"
+      applicability: "every building"
+      reason: "geometry and self-weight only; no site input"
+    - check: Bending strength of floors and roofs
+      disposition: keep
+      inputs_unverified: [snow]
+      source: "NF EN 1991-1-1/NA imposed loads (S); NF EN 1990 6.10 combinations; material allowables"
+      clause: "factored bending demand within capacity"
+      units: kN m, MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "every floor, roof, beam, stair and ramp that spans"
+      reason: "site snow input not verified: re-run with dead and imposed loads only; a failure then is verified, a pass is not"
+    - check: Shear and punching of floors and roofs
+      disposition: keep
+      inputs_unverified: [snow]
+      source: "NF EN 1991-1-1/NA (S); NF EN 1990"
+      clause: "factored shear and punching within capacity"
+      units: kN, MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "every spanning floor and roof"
+      reason: "as bending"
+    - check: Columns and walls in compression
+      disposition: keep
+      inputs_unverified: [snow]
+      source: "NF EN 1991-1-1/NA (S); material allowables"
+      clause: "axial stress within the allowable and Euler buckling with a factor of safety of 3"
+      units: MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "loaded columns and walls"
+      reason: "as bending"
+    - check: Guards at drops
+      disposition: keep
+      source: "CCH R.134-59 (PROVENANCE: P)"
+      clause: "guards of balconies, terraces, galleries and loggias at least 1.00 m high, or 0.80 m where the parapet is more than 0.50 m thick"
+      units: m
+      threshold: "1.00 m; 0.80 m with a parapet at least 0.50 m thick"
+      applicability: "reachable edges of floors, balconies and terraces; found as edges dropping more than 1.00 m within 0.50 m (measurement method)"
+      exceptions: "0.80 m where the parapet is at least 0.50 m thick"
+      reason: "sourced French residential guard requirement; the gap rules are admitted apart"
+    - check: Guard openings
+      disposition: exclude
+      reason: "detailed guard rules (gaps under 0.11 m up to 0.80 m, 0.18 m above) come from NF P01-012, whose current edition has not been read: catalogue existence is not verification"
+    - check: low sill guards
+      disposition: keep
+      source: "CCH R.134-59 (PROVENANCE: P)"
+      clause: "above the ground floor, a window whose sill is under 0.90 m above the floor has protection up to 1.00 m"
+      units: m
+      threshold: "sill 0.90 m; protection to 1.00 m"
+      applicability: "windows above the ground floor"
+      reason: "sourced French residential requirement"
+    - check: Stairs
+      disposition: project
+      reason: "Part B stair thresholds are project standards, not a cited law (PROVENANCE: Part B, E)"
+    - check: Bearing pressure on the ground
+      disposition: exclude
+      reason: "borehole-derived soil capacities and strata are estimates (PROVENANCE: boreholes, layer depths, 200 / 600 kPa, E)"
+    - check: Wind overturning and sliding
+      disposition: exclude
+      reason: "site wind input not verified for this parcel"
+    - check: Lateral system in both directions
+      disposition: exclude
+      reason: "not applicable only through a parcel-specific hazard exemption (seismic zone 1), which is not verified"
+    - check: No soft storey
+      disposition: exclude
+      reason: "not applicable only through a parcel-specific hazard exemption (seismic zone 1), which is not verified"
+    - check: Floor diaphragms
+      disposition: exclude
+      reason: "not applicable only through a parcel-specific hazard exemption (seismic zone 1), which is not verified"
+    - check: Floors above the flood
+      disposition: exclude
+      reason: "not applicable only through a parcel-specific hazard exemption (outside the flood risk plan), which is not verified"

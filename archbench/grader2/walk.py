@@ -1297,7 +1297,30 @@ def check_guards(nav: NavGraph, w: dict) -> list:
             where = nav.space_ids[sp] if sp >= 0 else f"z {nav.z[S[i]]:.1f}"
             pts.append(f"({nav.x[S[i]]:.1f}, {nav.y[S[i]]:.1f}) {where} drop {sides[i][3]:.1f} m {why}")
         det += f"; unguarded {(n - ok.sum()) * h:.1f} m, e.g. " + "; ".join(pts)
-    return [Check("Guards at drops", GROUP, good / L, det, value=(n - ok.sum()) * h, source=src)]
+    if not cfg.get("split_gaps"):
+        return [Check("Guards at drops", GROUP, good / L, det, value=(n - ok.sum()) * h, source=src)]
+    # Height and openings apart, when they come from different sources (spec guards.split_gaps; safety.py
+    # admits each on its own): the height rule alone, then the gap rule over the stretches tall enough.
+    good_h = float(tall.sum()) * h
+    det_h = (f"{L:.1f} m of reachable edges drop more than {trigger:.2f} m within {probe:.2f} m; "
+             f"{good_h:.1f} m guarded to {H:.2f} m")
+    if (~tall).any():
+        bad_idx = np.nonzero(~tall)[0]
+        pts = []
+        for i in bad_idx[:: max(1, len(bad_idx) // 4)][:4]:
+            sp = nav.label[S[i]]
+            where = nav.space_ids[sp] if sp >= 0 else f"z {nav.z[S[i]]:.1f}"
+            pts.append(f"({nav.x[S[i]]:.1f}, {nav.y[S[i]]:.1f}) {where} drop {sides[i][3]:.1f} m too low or open")
+        det_h += f"; unguarded {(n - tall.sum()) * h:.1f} m, e.g. " + "; ".join(pts)
+    out = [Check("Guards at drops", GROUP, good_h / L, det_h, value=(n - tall.sum()) * h, source=src)]
+    nt = int(tall.sum())
+    if nt:
+        ng = int((tall & gap).sum())
+        lim = ", ".join(f"{g:.2f} m up to {a:.2f} m" if a < 50 else f"{g:.2f} m above" for a, g in gaps)
+        out.append(Check("Guard openings (gaps)", GROUP, 1.0 - ng / nt,
+                         f"{nt * h:.1f} m of guard tall enough; {ng * h:.1f} m lets a sphere through ({lim})",
+                         value=ng * h, source=src))
+    return out
 
 
 # ------------------------------------------------------------------ routes

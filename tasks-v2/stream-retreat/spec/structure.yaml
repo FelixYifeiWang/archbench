@@ -32,6 +32,7 @@ structure:
       courtyard: 1.92
       carport: 1.92               # carport 40 psf
       garage: 1.92                # as the carport
+  unverified_loads: [snow]        # rules 2026-12-11: snow input without a location-matched, edition-specific report (evaluation-rules.json, stream-retreat); member checks re-run without it
   snow:
     ground_kPa: 2.6               # site report: p_g = 2.6 kN/m2
     roof_factor: 0.7              # A: flat-roof snow p_f = 0.7 x p_g

@@ -18,6 +18,13 @@ Grader v3.1 reads the result like a plan review and reports two numbers, as Agen
   life-safety 0.40, code 0.20, brief 0.30, drawings 0.10 (spec scoring.category_weights). Capped at 0.5 when
   fewer than 80% of the claims are within tolerance; 0 when the deliverables are missing (the gate).
 - The LLM style judge is reported beside the score, never inside it.
+
+Grader v4.0 (rule revision 2026-12-11, web2/evaluation-rules.json), when the task spec has a safety table:
+- Each life-safety requirement is first admitted for the project (safety.py, spec/safety.yaml): kept (sourced and
+  applicable), excluded until verified, or a project requirement (a client constraint, recorded apart, unscored).
+- Outcomes PASS, FAIL, NOT_VERIFIED, NOT_APPLICABLE. Only a verified failure rejects. Any NOT_VERIFIED requirement
+  withholds the pass (verdict "not verified"). Excluded and project requirements are left out of the life-safety
+  score; a kept requirement the design gives no evidence for scores 0.
 """
 from __future__ import annotations
 
@@ -77,19 +84,16 @@ def _find(checks: list, prefix: str) -> float | None:
     return None
 
 
-LIFE_SAFETY = {
-    "walk": ("stairs", "guards at drops", "egress"),
-    "light": ("escape windows", "low sill guards"),
-    "structure": ("load path", "bending strength", "shear and punching", "columns and walls", "bearing pressure",
-                  "cantilevers backed", "lateral system", "no soft storey", "floor diaphragms", "wind overturning",
-                  "floors above the flood", "nothing heavy near the cliff"),
-}
+from .safety import LIFE_SAFETY, SEVERITIES as SAFETY_SEVERITIES  # noqa: E402
+from . import safety as safety_gate  # noqa: E402
 BANDS = {"rejected": (0.0, 0.3), "conditions": (0.3, 0.3), "approved": (0.6, 0.4)}   # v3.0, kept for reference
 CATEGORY_WEIGHTS = {"life-safety": 0.40, "code": 0.20, "brief": 0.30, "drawings": 0.10}
 
 
 def severity(c: Check) -> str:
     """The check's severity: its module's, or from the table and its source."""
+    if c.severity in SAFETY_SEVERITIES or (c.outcome and c.severity == "life-safety"):
+        return c.severity        # set by the life-safety admission (safety.py)
     if c.weight <= 0 or "(informative)" in c.name:
         return "info"
     if c.name.endswith("module failed to run"):
@@ -114,12 +118,25 @@ def passed(c: Check) -> bool:
 
 
 def review(checks: list, max_conditions: int = 3) -> dict:
-    """Verdict and comments, as a plan review letter."""
+    """Verdict and comments, as a plan review letter.
+
+    Rule revision 2026-12-11 (when the spec has a safety table, so checks carry outcomes): only a verified
+    life-safety failure (outcome FAIL) rejects; a life-safety requirement that is NOT_VERIFIED (excluded for this
+    project, or the design gives no evidence) withholds the pass: verdict "not verified"."""
     comments = []
     n_fail = {"life-safety": 0, "code": 0}
+    n_unverified = 0
     for c in checks:
         sev = severity(c)
-        if sev in n_fail and not passed(c):
+        if sev == "life-safety" and c.outcome == "NOT_VERIFIED" or sev == "excluded":
+            n_unverified += 1
+            why = (c.admission or {}).get("reason") or "the check could not decide"
+            comments.append({"severity": "not verified", "group": c.group, "clause": c.name, "source": c.source,
+                             "text": f"not verified ({why}): " + c.detail[:300]})
+        elif sev == "project" and c.outcome == "FAIL":
+            comments.append({"severity": "project", "group": c.group, "clause": c.name, "source": c.source,
+                             "text": c.detail[:300]})
+        elif sev in n_fail and not passed(c):
             n_fail[sev] += 1
             comments.append({"severity": sev, "group": c.group, "clause": c.name, "source": c.source,
                              "text": c.detail[:400]})
@@ -129,16 +146,19 @@ def review(checks: list, max_conditions: int = 3) -> dict:
         elif sev == "brief" and clamp01(c.score) < 0.7:
             comments.append({"severity": "brief", "group": c.group, "clause": c.name, "source": c.source,
                              "text": c.detail[:300]})
-    order = {"life-safety": 0, "code": 1, "inconclusive": 2, "brief": 3}
+    order = {"life-safety": 0, "code": 1, "not verified": 2, "inconclusive": 3, "project": 4, "brief": 5}
     comments.sort(key=lambda d: order[d["severity"]])
     if n_fail["life-safety"] or n_fail["code"] > max_conditions:
         verdict = "rejected"
+    elif n_unverified:
+        verdict = "not verified"
     elif n_fail["code"]:
         verdict = "conditions"
     else:
         verdict = "approved"
-    return {"verdict": verdict, "life_safety_failed": n_fail["life-safety"], "code_failed": n_fail["code"],
-            "comments": comments}
+    return {"verdict": verdict, "passed": verdict in ("approved", "conditions"),
+            "life_safety_failed": n_fail["life-safety"], "code_failed": n_fail["code"],
+            "life_safety_not_verified": n_unverified, "comments": comments}
 
 
 def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS) -> tuple[float, dict, dict]:
@@ -188,6 +208,12 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
             checks.append(Check(f"{name}: module failed to run", name, 0.0, str(exc)[:200]))
         report["timings_s"][name] = round(time.time() - t, 1)
 
+    # ---- rule revision 2026-12-11: admit each life-safety requirement for this project (spec safety table)
+    safety = safety_gate.apply(checks, spec, severity, len(sub.spaces))
+    if safety is not None:
+        report["grader_version"] = "4.0"
+        report["rules"] = safety["rules"]
+
     scoring = spec.get("scoring", {}) or {}
     weights = dict(DEFAULT_WEIGHTS, **(scoring.get("weights") or {}))
     groups = {}
@@ -230,10 +256,10 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
     brief, draw = cats["brief"], cats["drawings"]
     q_meas = 0.5 * comp_share + 0.5 * (brief if brief is not None else comp_share)
     q = q_meas if style_score is None else (1 - sw) * q_meas + sw * style_score
-    lo, width = BANDS[rv["verdict"]]
+    lo, width = BANDS.get(rv["verdict"], BANDS["conditions"])
     banded = min(cap, lo + width * q * (0.75 + 0.25 * (draw if draw is not None else 0.0)))
 
-    rv.update(passed=rv["verdict"] != "rejected", quality=round(q, 4), regulations_passed=round(comp_share, 4),
+    rv.update(quality=round(q, 4), regulations_passed=round(comp_share, 4),
               categories={k: None if v is None else round(v, 4) for k, v in cats.items()},
               brief=None if brief is None else round(brief, 4), drawings=None if draw is None else round(draw, 4))
     report.update(
@@ -243,6 +269,7 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
         score_banded=round(banded, 4),
         score_v2=round(min(cap, core * blended), 4),
         review=rv,
+        safety=safety,
         category_weights=used_c,
         style=None if style_score is None else round(style_score, 4),
         components={**{g: round(v, 4) for g, v in comp.items()},

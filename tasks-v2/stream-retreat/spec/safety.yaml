@@ -1,0 +1,100 @@
+# safety.py (grader v4.0): life-safety admission for stream-retreat, rule revision 2026-12-11
+# (web2/evaluation-rules.json, projects.stream-retreat). Status letters from tasks-v2/PROVENANCE.md:
+# P primary text read, S secondary source, E estimate or not verified.
+safety:
+  id: updated-metrics-2026-12-11
+  basis: "Stewart Township, Pennsylvania, USA: 2021 IRC as adopted with state amendments (34 Pa. Code §403.21, P)"
+  requirements:
+    - check: Load path to the ground
+      disposition: keep
+      source: "IRC R301.1 (P)"
+      clause: "a complete load path from roofs and floors to the foundation"
+      units: kN
+      threshold: "100% of the load carried to the ground"
+      applicability: "every building"
+      reason: "geometry and self-weight only; no site input"
+    - check: Bending strength of floors and roofs
+      disposition: keep
+      inputs_unverified: [snow]
+      source: "IRC Table R301.5 live loads (P); material allowables"
+      clause: "factored bending demand within capacity"
+      units: kN m, MPa (psf for loads)
+      threshold: "utilisation <= 1.0"
+      applicability: "every floor, roof, beam, stair and ramp that spans"
+      reason: "snow input without a location-matched, edition-specific report: re-run with dead and live loads only; a failure then is verified, a pass is not"
+    - check: Shear and punching of floors and roofs
+      disposition: keep
+      inputs_unverified: [snow]
+      source: "IRC Table R301.5 (P); material allowables"
+      clause: "factored shear and punching within capacity"
+      units: kN, MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "every spanning floor and roof"
+      reason: "as bending"
+    - check: Columns and walls in compression
+      disposition: keep
+      inputs_unverified: [snow]
+      source: "IRC Table R301.5 (P); material allowables"
+      clause: "axial stress within the allowable and Euler buckling with a factor of safety of 3"
+      units: MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "loaded columns and walls"
+      reason: "as bending"
+    - check: Stairs
+      disposition: keep
+      source: "IRC R311.7 as amended in Pennsylvania (34 Pa. Code §403.21, P)"
+      clause: "width, riser, tread, headroom and rise between landings"
+      units: in (m)
+      threshold: "width >= 36 in (0.91 m); riser <= 8 1/4 in (0.210 m); tread >= 9 in (0.229 m); headroom >= 6 ft 8 in (2.03 m); rise between landings <= 151 in (3.84 m)"
+      applicability: "every stair"
+      exceptions: "spiral stairs and other R311.7.10 stairs have their own limits"
+      reason: "sourced, adopted clause"
+    - check: Guards at drops
+      disposition: keep
+      source: "IRC R312.1 (P)"
+      clause: "a guard where a walking surface is more than 30 in above the floor or grade within 36 in of its edge; at least 36 in high (34 in along a stair); a 4 in sphere does not pass"
+      units: in (m)
+      threshold: "trigger 30 in (0.76 m) within 36 in (0.91 m); height 36 in (0.91 m), 34 in (0.86 m) on stairs; openings < 4 in (0.10 m)"
+      applicability: "open sides of walking surfaces, stairs, landings and decks"
+      reason: "sourced, adopted clause"
+    - check: Egress
+      disposition: keep
+      source: "IRC R311.2 (P)"
+      clause: "at least one egress door straight outside, side-hinged"
+      units: in (m)
+      threshold: "32 in (0.81 m) clear wide, 78 in (1.98 m) high"
+      applicability: "every dwelling"
+      reason: "sourced, adopted clause"
+    - check: escape windows
+      disposition: keep
+      source: "IRC R310.1–R310.2 (P)"
+      clause: "every sleeping room has an emergency escape and rescue opening: a window, or a side-hinged door or slider, opening directly to a yard"
+      units: ft2, in (m2, m)
+      threshold: "net clear opening 5.7 ft2 (0.53 m2), 5.0 ft2 (0.46 m2) at grade; at least 24 in (0.61 m) high and 20 in (0.51 m) wide; sill <= 44 in (1.12 m)"
+      applicability: "sleeping rooms, and rooms built as sleeping rooms (a door, a wall window, a bed fits)"
+      exceptions: "a door straight out to the yard serves (R310.1); the basement and storm-shelter exceptions do not apply to these rooms"
+      reason: "sourced, adopted clause with its permitted alternative"
+    - check: Cantilevers backed
+      disposition: project
+      reason: "the Part B same-floor backspan of at least 1.5 times the cantilever is a client constraint, not a universal structural rule"
+    - check: Bearing pressure on the ground
+      disposition: exclude
+      reason: "site bearing-pressure values and their mapping to the actual strata are estimates (PROVENANCE: 1,000 / 75 / 600 kPa, E)"
+    - check: Floors above the flood
+      disposition: exclude
+      reason: "estimated 100-year flood levels and site freeboard (PROVENANCE: flood levels -1.2 / -0.6, E; freeboard P as a model ordinance, E as adopted)"
+    - check: Nothing heavy near the cliff
+      disposition: exclude
+      reason: "the 3 m / 25 kPa cliff restriction has no supporting geotechnical evidence"
+    - check: Wind overturning and sliding
+      disposition: exclude
+      reason: "wind input without a location-matched, edition-specific report (site report wind is an estimate)"
+    - check: Lateral system in both directions
+      disposition: exclude
+      reason: "not applicable only through Seismic Design Category A from the site report, an estimate without a location-matched, edition-specific report"
+    - check: No soft storey
+      disposition: exclude
+      reason: "as the lateral system"
+    - check: Floor diaphragms
+      disposition: exclude
+      reason: "as the lateral system"

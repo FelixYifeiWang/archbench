@@ -1,0 +1,69 @@
+# safety.py (grader v4.0): life-safety admission for city-lot-house, rule revision 2026-12-11
+# (web2/evaluation-rules.json, projects.city-lot-house). Status letters from tasks-v2/PROVENANCE.md:
+# P primary text read, S secondary source, E estimate or not verified.
+safety:
+  id: updated-metrics-2026-12-11
+  basis: "Bandung, West Java, Indonesia: applicable SNI and current local requirements for a new house"
+  requirements:
+    - check: Load path to the ground
+      disposition: keep
+      source: "SNI 1727:2020 (loads, S); structural mechanics"
+      clause: "every element's weight and imposed load reaches the ground through supporting elements"
+      units: kN
+      threshold: "100% of the load carried to the ground"
+      applicability: "every building"
+      reason: "geometry and self-weight only; no site input"
+    - check: Bending strength of floors and roofs
+      disposition: keep
+      source: "SNI 1727:2020 Table 4.3-1 live loads and 2.3.1 combinations (S); SNI 2847:2019 concrete"
+      clause: "factored bending demand within capacity (1.4 D; 1.2 D + 1.6 L)"
+      units: kN m, MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "every floor, roof, beam, stair and ramp that spans"
+      exceptions: "none; no snow in Bandung"
+      reason: "loads from the cited tables; no unverified site input"
+    - check: Shear and punching of floors and roofs
+      disposition: keep
+      source: "SNI 1727:2020 (S); SNI 2847:2019"
+      clause: "factored shear and punching within capacity"
+      units: kN, MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "every spanning floor and roof"
+      reason: "as bending"
+    - check: Columns and walls in compression
+      disposition: keep
+      source: "SNI 1727:2020 (S); material allowables"
+      clause: "axial stress within the allowable and Euler buckling with a factor of safety of 3"
+      units: MPa
+      threshold: "utilisation <= 1.0"
+      applicability: "loaded columns and walls"
+      reason: "as bending"
+    - check: Wind overturning and sliding
+      disposition: keep
+      source: "SNI 1727:2020 wind (S); site report basic speed 25 m/s"
+      clause: "the house resists overturning and sliding under the design wind"
+      units: kN, m/s
+      threshold: "factor of safety >= 1.5"
+      applicability: "the whole building"
+      reason: "not on the teammate's exclusion list for Bandung; SNI 1727 basic wind speed"
+    - check: Stairs
+      disposition: project
+      reason: "Part B stair thresholds are project standards, not a cited law (PROVENANCE: E)"
+    - check: Guards at drops
+      disposition: project
+      reason: "Part B guard thresholds are project standards, not a cited law (PROVENANCE: E)"
+    - check: Bearing pressure on the ground
+      disposition: exclude
+      reason: "CPT-derived soil capacities and strata are estimates (PROVENANCE: CPT layer depths and 100 / 50 / 2,500 kPa, E)"
+    - check: Floors above the flood
+      disposition: exclude
+      reason: "street flood and safe-floor elevations are estimates (PROVENANCE: street flood to +0.20, flood levels +0.35 / +0.25, E)"
+    - check: Lateral system in both directions
+      disposition: exclude
+      reason: "exact seismic site class and spectra are not verified (site class SD, S_DS / S_D1 computed, E); the wall-area proxy has no verified clause and method"
+    - check: No soft storey
+      disposition: exclude
+      reason: "the 70% stiffness proxy has no verified applicable clause and method (PROVENANCE: E)"
+    - check: Floor diaphragms
+      disposition: exclude
+      reason: "the opening-ratio diaphragm proxy has no verified applicable clause and method"

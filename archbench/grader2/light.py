@@ -1434,9 +1434,22 @@ def check_escape_windows(ctx, p):
     miss = ctx.undrawn_of(types=types, enclosed=True)
     if not rooms and not miss:
         return 1.0, None, "no sleeping rooms"
+    # IRC R310.1: where a door is the escape opening it may be a side-hinged door or a slider, and the opening
+    # leads directly to a yard (spec `doors: true`). A door counts when it opens straight outside and the ground
+    # just beyond is no more than the grade-floor limit (sill_max) below the floor, so one can step out.
+    exits: dict = {}
+    if p.get("doors"):
+        for r, pts, nrm, _ in exterior_doors(ctx, exclude=()):
+            out = pts.mean(0) + nrm * 1.0
+            g = _ground(ctx.site, out[0], out[1], default=-1e9)
+            if r.z0 - g <= Sn and g <= r.z0 + 0.3:
+                w = float(np.ptp(pts @ np.array([-nrm[1], nrm[0]]))) + 0.25
+                exits.setdefault(r.id, []).append(w)
     rows, notes = [], []
     for r in rooms:
         best, bdesc = 0.0, "no exterior glazing"
+        if exits.get(r.id):
+            best, bdesc = 1.0, f"a door straight out to the ground ({max(exits[r.id]):.2f} m wide)"
         for e, idx in ctx.windows(r).items():
             o = float(F.openable[idx[0]])
             W, H, sill, n, nh, u, v = ctx.window_shape(r, idx)
@@ -1452,7 +1465,8 @@ def check_escape_windows(ctx, p):
         rows.append((r, best))
         notes.append((best, f"{r.id} ({r.type}, usable as a bedroom) {bdesc}" if r in usable else f"{r.id} {bdesc}"))
     notes = [t for _, t in sorted(notes, key=lambda x: x[0])]     # the rooms that fall short first
-    det = (f"best glazing per sleeping room against {A} m2 ({Ag} at ground), {Hn} m high, {Wn} m wide, sill <= {Sn} m: "
+    det = (f"best {'escape opening (window or door straight out)' if p.get('doors') else 'glazing'} per sleeping room "
+           f"against {A} m2 ({Ag} at ground), {Hn} m high, {Wn} m wide, sill <= {Sn} m: "
            + "; ".join(notes[:6]) + (f"; and {len(notes) - 6} more" if len(notes) > 6 else "") + _undrawn_note(miss))
     return _mean(rows, miss, by_area=False), float(np.mean([s for _, s in rows])) if rows else 0.0, det
 

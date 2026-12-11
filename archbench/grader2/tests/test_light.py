@@ -220,3 +220,21 @@ def test_low_sill_upstairs_window_needs_a_guard(tmp_path):
     rail = grade(tmp_path / "b", r, chk, site=site, levels=lv, extras=[("GU1", "guard", rail, {})])["low_sill_guards"]
     assert none.score == pytest.approx(0.0), none.detail
     assert rail.score == pytest.approx(1.0), rail.detail
+
+
+# ---------------------------------------------------------------- rule revision 2026-12-11: IRC R310.1 doors
+DOOR_OUT = Win("S", 2.0, 2.9, 0.0, 2.1, glazed=False)      # a 0.9 m door hole in the south wall, floor to 2.1 m
+
+
+def test_a_door_straight_out_to_the_yard_is_an_escape_opening(tmp_path):
+    with_doors = {"escape_windows": {"doors": True}}
+    esc = grade(tmp_path / "a", room("bedroom", [DOOR_OUT]), with_doors)["escape_windows"]
+    assert esc.score == pytest.approx(1.0) and "door straight out" in esc.detail, esc.detail
+    windows_only = grade(tmp_path / "b", room("bedroom", [DOOR_OUT]), {"escape_windows": {}})["escape_windows"]
+    assert windows_only.score == pytest.approx(0.0), windows_only.detail
+
+
+def test_a_door_high_above_the_ground_is_no_escape(tmp_path):
+    esc = grade(tmp_path / "a", room("bedroom", [DOOR_OUT]), {"escape_windows": {"doors": True}},
+                site=StubSite(ground=-3.0))["escape_windows"]
+    assert esc.score == pytest.approx(0.0), esc.detail
