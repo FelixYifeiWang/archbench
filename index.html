@@ -94,6 +94,7 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .entry:hover{border-color:var(--ink)}
 .entry .im{position:relative;aspect-ratio:16/10;background:#fff;display:grid;place-items:center;border-bottom:1px solid var(--rule)}
 .entry .im img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.entry .im img.p3d{object-fit:cover}
 .entry .cap{padding:9px 11px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .entry .cap b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.entry .cap{padding:7px 8px;font-size:14px}}
@@ -142,6 +143,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .stage.max,.stage:fullscreen{height:100dvh;position:fixed;inset:0;z-index:20}
 .stage:fullscreen{position:relative}
 .stage>img{width:100%;height:100%;object-fit:contain;background:#fff}
+.stage>img.p3d{object-fit:cover;background:var(--sky)}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
 .gate{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:8px;background:linear-gradient(transparent 55%,rgba(0,0,0,.28))}
 .gate .btn{background:var(--ink);color:var(--bg);font-size:17px;min-height:52px;padding:0 22px;border-color:var(--ink)}
@@ -448,7 +450,12 @@ const loadImgs = task => IMG[task] ??= fetch(`data/img-${encodeURIComponent(task
   .then(r => r.ok ? r.json() : {}).catch(() => ({})).then(p => (IMG[task] = p));
 const img = (t, f) => (IMG[t.task] && !(IMG[t.task] instanceof Promise) && IMG[t.task][`${t.id}/${f}`]) ||
   `data/${encodeURIComponent(t.task)}/${encodeURIComponent(t.model.replace('/', '__'))}/${encodeURIComponent(t.id)}/${encodeURIComponent(f)}`;
-const poster = t => (t.renders || []).find(f => f.startsWith('view-')) || (t.renders || [])[0];
+// the poster is a still of the 3D viewer's opening view (view-3d.png, web2/posters.py), so the picture matches
+// what "Explore in 3D" opens; without one, the first of the style judges' renders
+const POSTER3D = 'view-3d.png';
+const poster = t => (t.renders || []).includes(POSTER3D) ? POSTER3D
+  : (t.renders || []).find(f => f.startsWith('view-')) || (t.renders || [])[0];
+const judged = t => (t.renders || []).filter(f => f !== POSTER3D);
 
 async function gallery() {
   $('#tabs').innerHTML = TASKS.map(k => `<button role="tab" aria-selected="${k === curTask}" data-k="${esc(k)}">${esc(D.tasks[k].title)}</button>`).join('');
@@ -457,7 +464,7 @@ async function gallery() {
   const ts = D.trials.filter(t => t.task === curTask && !t.infra && (t.renders?.length || has3D(t))).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   $('#gallery').innerHTML = ts.map(t => {
     const pic = poster(t);
-    return `<button class="entry" data-t="${esc(t.id)}"><div class="im">${pic ? `<img loading="lazy" alt="Render of ${esc(short(t.name))}'s design" src="${esc(img(t, pic))}">` : '<span class="mute">no render</span>'}</div>
+    return `<button class="entry" data-t="${esc(t.id)}"><div class="im">${pic ? `<img loading="lazy"${pic === POSTER3D ? ' class="p3d"' : ''} alt="Render of ${esc(short(t.name))}'s design" src="${esc(img(t, pic))}">` : '<span class="mute">no render</span>'}</div>
       <div class="cap"><b><i class="dot" style="background:${col(t.provider)}"></i>${esc(short(t.name))}</b><span class="n">${pct(t.score)}</span></div>${has3D(t) ? '<span class="b3">3D</span>' : ''}</button>`;
   }).join('') || '<p class="mute">No finished designs for this brief yet.</p>';
   $('#gallery').querySelectorAll('.entry').forEach(b => b.addEventListener('click', () => sheet(b.dataset.t)));
@@ -490,11 +497,12 @@ async function sheet(id) {
     ${ix ? '<p class="key">White card walls, grey slabs and roofs, balsa stairs, blue glass, red doors (the walker passes through them).</p>' : ''}
     ${reviewHtml(t.review)}
     ${catBars(k => t.review?.categories?.[k])}
-    ${(t.renders || []).length ? `<h4>Renders and plans</h4><div class="imgs">${t.renders.map(f => `<img loading="lazy" alt="${esc(f)}" src="${esc(img(t, f))}">`).join('')}</div>` : ''}
+    ${judged(t).length ? `<h4>What the style judges saw</h4><p class="key">Drawn by the grader for the two style judges: coloured by material, without the surroundings, so they look unlike the 3D view.</p><div class="imgs">${judged(t).map(f => `<img loading="lazy" alt="${esc(f)}" src="${esc(img(t, f))}">`).join('')}</div>` : ''}
     ${lost.length ? `<h4>Where it lost most</h4><div class="scroll"><table class="stack"><thead><tr><th>Check</th><th class="r">Score</th><th>Detail</th></tr></thead><tbody>${lost.map(c => `<tr><td>${esc(c.name)}</td><td class="r">${pct(c.score)}</td><td>${esc(c.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${notes.length ? `<h4>Style judges</h4>${notes.map(([j, v]) => `<p><b>${esc(j.split('/')[1] || j)}</b>: ${esc(v)}</p>`).join('')}` : ''}`;
   const pic = poster(t);
-  $('#poster').hidden = !pic; if (pic) { $('#poster').src = img(t, pic); $('#poster').alt = `Render of ${short(t.name)}'s design`; }
+  $('#poster').hidden = !pic; $('#poster').classList.toggle('p3d', pic === POSTER3D);
+  if (pic) { $('#poster').src = img(t, pic); $('#poster').alt = `Render of ${short(t.name)}'s design`; }
   $('#stage').hidden = !pic && !ix;
   V.reset();
   $('#gate').hidden = !ix;
@@ -1015,7 +1023,17 @@ const V = (() => {
 
   function cancel(e) { if (mode === 'walk' && !$('#hud').hidden) { e.preventDefault(); setMode('orbit'); return true; } return false; }
   return {open, reset, cancel, state: () => ({mode, P, yaw, indoor, cut: cutNow, cur: cur && cur.t.id, grid: grid && grid.n}),
-    step: (n, dt = 1 / 30) => { for (let i = 0; i < n; i++) tick(dt); return rr && rr.domElement; }};
+    step: (n, dt = 1 / 30) => { for (let i = 0; i < n; i++) tick(dt); return rr && rr.domElement; },
+    // a still of the current view at a fixed size, for the page's posters (web2/posters.py)
+    shot: (w, h) => {
+      if (!rr || !cur) return null;
+      const pr = rr.getPixelRatio();
+      rr.setPixelRatio(1); rr.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+      tick(0);
+      const url = rr.domElement.toDataURL('image/png');
+      rr.setPixelRatio(pr); size();
+      return url;
+    }};
 })();
 
 // ------------------------------------------------------------ start
@@ -1043,9 +1061,27 @@ dlg.addEventListener('close', () => { V.reset(); CUR = null; });
 $('#go').addEventListener('click', () => { if (CUR) V.open(CUR); });
 window.__archbenchViewer = V;
 
+// ?posters (web2/posters.py serves the page): open each model, take a still of its opening view, post it back
+async function posters() {
+  const ts = D.trials.filter(has3D), out = window.__posters = {done: 0, failed: [], of: ts.length};
+  for (const t of ts) {
+    try {
+      await sheet(t.id);
+      await V.open(t);
+      const png = V.shot(1440, 600);
+      const r = png && await fetch('__poster', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({task: t.task, model: t.model, id: t.id, png})});
+      if (r && r.ok) out.done++; else out.failed.push(t.id);
+    } catch (e) { out.failed.push(t.id); }
+    document.title = `posters ${out.done}/${ts.length}`;
+  }
+  $('#dlg').close();
+  out.finished = true;
+}
+
 const glbP = fetch('data/glb/index.json').then(r => r.ok ? r.json() : null).catch(() => null);
 Promise.all([fetch('data/results.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }), glbP])
-  .then(([data, g]) => { GLB = g; init(data); })
+  .then(([data, g]) => { GLB = g; init(data); if (new URLSearchParams(location.search).has('posters')) posters(); })
   .catch(e => { $('#rows').innerHTML = `<p class="bad" style="padding:16px 8px">Could not load the results (${esc(e.message)}).</p>`; });
 }
 </script>
