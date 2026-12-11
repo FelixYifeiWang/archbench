@@ -189,7 +189,10 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
     gate_ok = sub.design is not None and n_el > 0 and bool(sub.plans)
     report["gate"] = {"passed": gate_ok, "reason": "" if gate_ok else
                       "need a readable design.json, model.glb with elements, and at least one level plan"}
-    report["grader_version"] = "3.1"
+    rules = safety_gate.rules_id(spec)
+    report["grader_version"] = "4.0" if rules else "3.1"
+    if rules:
+        report["rules"] = rules
     report["up_axis"] = sub.up_axis_note
     if not gate_ok:
         report.update(score=0.0, score_measured=0.0, components={})

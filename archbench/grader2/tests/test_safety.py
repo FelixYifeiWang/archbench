@@ -177,3 +177,11 @@ def test_a_requirement_the_project_does_not_have_is_not_applicable_and_blocks_no
     _, rv, _, _ = graded([ls("Load path to the ground"), na, code(), brief()], spec=table)
     assert na.outcome == "NOT_APPLICABLE" and na.severity == "not-applicable"
     assert rv["verdict"] == "approved"
+
+
+def test_missing_deliverables_are_graded_under_the_same_rules(tmp_path):
+    from archbench.grader2.site import Site
+    site = Site.load(TASKS / "meadow-villa" / "site.json")
+    report = run.grade(TABLE, site, tmp_path)
+    assert (report["gate"]["passed"], report["score"]) == (False, 0.0)
+    assert (report["grader_version"], report["rules"]) == ("4.0", "test-rules")

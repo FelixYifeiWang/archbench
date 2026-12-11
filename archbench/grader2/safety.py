@@ -81,6 +81,12 @@ def _admission(rule: dict | None) -> dict:
     return {k: rule[k] for k in keys if rule.get(k) not in (None, "", [])}
 
 
+def rules_id(spec: dict) -> str | None:
+    """The id of the revised rules this spec follows, or None when it has no safety table (grader v3.1)."""
+    sp = (spec or {}).get("safety") or {}
+    return str(sp.get("id", RULES_ID)) if isinstance(sp.get("requirements"), list) else None
+
+
 def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None:
     """Admit, classify and mark every life-safety check in place. Returns the summary for the report, or None
     when the spec has no safety table (grader v3.1 behaviour)."""
