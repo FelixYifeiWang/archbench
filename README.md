@@ -35,24 +35,23 @@ modules (`archbench/grader2/`, see its README):
 
 ## Tasks
 
-### Drawing and life-safety rule revision
+### Permit review (grader v5.0, rule review 2026-12-12)
 
-The [dated rule specification](web2/evaluation-rules.json) adds six Drawing metrics:
-spatial information completeness (20%), cut/projection semantics (20%), geometric fidelity (20%),
-architectural symbol correctness (15%), cross-view consistency (15%), and annotation/legibility (10%).
-These percentages are internal to Drawing, which remains 10% of the total score.
+Every life-safety and code check was judged on three questions: was the model told the rule and its number
+(in the brief, site survey or local rules it was given), does the grader measure it exactly, and is failing it
+serious? Each project's `tasks-v2/<project>/spec/safety.yaml` records the three findings and a decision for every
+check: **block** (a failure rejects the design), **block-gross** (strength checks; rejects only when the worst
+element carries at least twice its limit), **score** (a failure is a condition and lowers the score) or **drop**
+(a note). A check the grader cannot decide is NOT_VERIFIED: it never blocks and is left out of the score. A
+design passes unless a blocking check fails; there is no cap on conditions. Implemented in
+`archbench/grader2/safety.py`; the tables are copied into the [rule specification](web2/evaluation-rules.json) and
+the results page by `web2/rules_table.py`.
 
-Life-safety requirements must pass a project-specific source and applicability gate before scoring.
-Unsupported soil, flood and hazard inputs are excluded until verified; client-added constraints remain
-separate project requirements. Missing essential evidence is not a safety pass. Code and brief metrics
-and category weights are unchanged.
-
-Implemented in grader v4.0 (`archbench/grader2/safety.py`, `archbench/grader2/drawings.py`) and applied to
-every published result. Each project's `tasks-v2/<project>/spec/safety.yaml` admits its life-safety checks: kept
-(source, clause, units, threshold, applicability), excluded until verified (reason), or a project requirement.
-Only a verified failure refuses the permit; an excluded check withholds the pass (verdict "not verified"). The
-drawings are measured at a declared 1:100. Results under the previous grader (v3.1) stay online at
-<https://felixyifeiwang.github.io/archbench/v3.1/>.
+The six Drawing metrics (rule revision 2026-12-11, first in grader v4.0) are unchanged: spatial information
+completeness (20%), cut/projection semantics (20%), geometric fidelity (20%), architectural symbol correctness
+(15%), cross-view consistency (15%) and annotation/legibility (10%), within Drawing's 10% of the total, measured
+at a declared 1:100. Results under earlier graders stay online:
+[v4.0](https://felixyifeiwang.github.io/archbench/v4.0/), [v3.1](https://felixyifeiwang.github.io/archbench/v3.1/).
 
 `tasks-v2/` holds three briefs, each on a real site with its local rules:
 
