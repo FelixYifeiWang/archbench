@@ -93,6 +93,7 @@ def test_a_blocking_check_the_design_left_no_evidence_for_rejects(name, group, d
     s, rv, _, _ = graded([nv, code(), brief()])
     assert nv.outcome == "FAIL" and nv.passed is False and nv.admission["incomplete"] == detail.split(": ", 1)[1]
     assert rv["verdict"] == "rejected" and s["blocking_failures"] == [name] and s["not_verified"] == []
+    assert nv.detail.startswith("incomplete: ")
     text = next(c["text"] for c in rv["comments"] if c["clause"] == name)
     assert text.startswith("incomplete: the design does not give what the delivery contract asks for")
 

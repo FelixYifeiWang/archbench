@@ -193,6 +193,7 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
         elif raw == "NOT_VERIFIED" and decision in ("block", "block-gross") and incomplete(_reason(c)):
             c.outcome, c.severity, c.passed = "FAIL", cat, False
             c.admission["incomplete"] = _reason(c)
+            c.detail = "incomplete: " + c.admission["incomplete"]
         elif raw == "NOT_VERIFIED":
             c.severity, c.passed = "not-verified", None
             c.admission["not_verified"] = _reason(c)

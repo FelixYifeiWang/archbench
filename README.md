@@ -42,7 +42,9 @@ Every life-safety and code check was judged on three questions: was the model to
 serious? Each project's `tasks-v2/<project>/spec/safety.yaml` records the three findings and a decision for every
 check: **block** (a failure rejects the design), **block-gross** (strength checks; rejects only when the worst
 element carries at least twice its limit), **score** (a failure is a condition and lowers the score) or **drop**
-(a note). A check the grader cannot decide is NOT_VERIFIED: it never blocks and is left out of the score. A
+(a note). A check the grader cannot decide is NOT_VERIFIED: it never blocks and is left out of the score, unless it is a
+blocking check left undecided because the design omits what the delivery contract requires (room polygons, the
+spaces built in the model, a type and material per element): that fails as incomplete and blocks. A
 design passes unless a blocking check fails; there is no cap on conditions. Implemented in
 `archbench/grader2/safety.py`; the tables are copied into the [rule specification](web2/evaluation-rules.json) and
 the results page by `web2/rules_table.py`.

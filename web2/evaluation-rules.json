@@ -34,11 +34,11 @@
   "outcomes": {
    "PASS": "Measured and within the limit.",
    "FAIL": "Measured and over the limit, outside the measurement tolerance.",
-   "NOT_VERIFIED": "The grader could not decide: nothing drawn to measure, ambiguous geometry, a result inside the measurement tolerance of the limit, or the check could not run. Never blocks; left out of the score.",
+   "NOT_VERIFIED": "The grader could not decide: nothing drawn to measure, ambiguous geometry, a result inside the measurement tolerance of the limit, or the check could not run. Never blocks; left out of the score. Exception: a blocking check that cannot decide because the design leaves out content the delivery contract requires (a room polygon, the space built in the model, a type and material for every element) is FAIL, marked incomplete.",
    "NOT_APPLICABLE": "Positive evidence that the requirement does not arise. Never blocks; left out of the score."
   },
   "verdict_rules": [
-   "rejected: any failed check whose decision is block, or block-gross at or over its gross factor",
+   "rejected: any failed check whose decision is block, or block-gross at or over its gross factor, or a block or block-gross check failed as incomplete",
    "approved with conditions: otherwise, if any scored check failed",
    "approved: otherwise",
    "passed: the verdict is not rejected; there is no cap on the number of conditions",
@@ -47,6 +47,7 @@
   "changes_from_4.0": [
    "Only checks that are told, measured exactly and serious can reject; v4.0 rejected on any verified life-safety failure or more than three failed code items.",
    "An unverified rule no longer withholds the pass; 'not verified' is no longer a verdict.",
+   "A blocking check left undecided because the design omits content the delivery contract requires fails as incomplete, so a design cannot pass by omission.",
    "Strength failures under twice the limit are conditions.",
    "Snow loads stated in the Poissy and Pennsylvania surveys count again (v4.0 excluded them and re-checked without snow).",
    "Measurement corrections where the review found false failures."
