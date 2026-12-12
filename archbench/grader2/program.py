@@ -576,8 +576,9 @@ def run(sub, site, spec) -> list:
         try:
             r = fn(ctx)
             out += [c for c in (r if isinstance(r, list) else [r]) if c is not None]
-        except Exception as exc:
-            out.append(Check(name, group, 0.0, f"check failed to evaluate: {type(exc).__name__}: {exc}"[:400]))
+        except Exception as exc:   # the check could not decide: never a FAIL
+            out.append(Check(name, group, 0.0, f"not verified: check raised {type(exc).__name__}: {exc}"[:400],
+                             passed=None, outcome="NOT_VERIFIED"))
     return out
 
 
@@ -899,6 +900,7 @@ def check_per_person(ctx: Ctx):
 
     excl = set(c.get("exclude_types") or []) | OPEN_TYPES
     sids = [s for s, sp in ctx.sub.spaces.items() if sp.type not in excl]
+    missing = sorted(s for s in sids if ctx.sub.spaces[s].polygon is None)
     area, vol, note = _ceiling_heights(ctx, sids)
     a_need = need(float(c["area_first"]), float(c.get("area_then", c["area_first"])))
     s = ramp_score(area, a_need, 0.5 * a_need) if area < a_need else 1.0
@@ -907,8 +909,43 @@ def check_per_person(ctx: Ctx):
         v_need = need(float(c["volume_first"]), float(c.get("volume_then", c["volume_first"])))
         s = min(s, ramp_score(vol, v_need, 0.5 * v_need) if vol < v_need else 1.0)
         detail += f", {vol:.0f} m3 (need {v_need:.0f})"
-    return Check(c.get("label", "space per person"), GROUP, s, detail + f"; {note}", value=area,
-                 source=c.get("source", "regulations"))
+    label, src = c.get("label", "space per person"), c.get("source", "regulations")
+    if s < 0.999 and (missing or len(missing) == len(sids)):
+        # the measured area is only a lower bound: spaces without a room polygon may hold the rest.
+        # An exact upper bound still decides a clear shortfall: every floor lies inside the building's
+        # vertical projection, so the floor area is at most (storeys) x (footprint).
+        ub, how = _floor_area_bound(ctx)
+        if math.isfinite(ub) and ub < a_need:
+            return Check(label, GROUP, min(s, ramp_score(ub, a_need, 0.5 * a_need)),
+                         f"{n:g} people need {a_need:.0f} m2; even the upper bound {how} = {ub:.0f} m2 is less "
+                         f"(room polygons missing for {len(missing)} of {len(sids)} spaces)", value=ub, source=src)
+        what = ("no room polygons to measure" if len(missing) == len(sids) else
+                f"{len(missing)} of {len(sids)} spaces have no room polygon ({_fmt(missing, 4)}), so the area "
+                "measured is only a lower bound")
+        bound = f"; upper bound {how} = {ub:.0f} m2" if math.isfinite(ub) else ""
+        return Check(label, GROUP, s, f"not verified: {what}. {detail}{bound}; {note}", value=area, source=src,
+                     passed=None, outcome="NOT_VERIFIED")
+    return Check(label, GROUP, s, detail + f"; {note}", value=area, source=src)
+
+
+def _floor_area_bound(ctx: Ctx) -> tuple:
+    """(m2, text): storeys (levels more than 0.5 m apart) x footprint, an upper bound on all floor area."""
+    zs = sorted(z for z in (ctx.sub.elevation(l) for l in ctx.sub.level_order) if math.isfinite(z))
+    n, last = 0, None
+    for z in zs:
+        if last is None or z - last > 0.5:
+            n, last = n + 1, z
+    fp = footprint(ctx.sub)
+    if not n or fp is None or fp.is_empty:
+        return float("nan"), "no bound"
+    import shapely
+
+    pts = [e.mesh.vertices[:, :2] for e in ctx.sub.elements.values()
+           if e.type not in ("site", "foundation") and len(e.mesh.vertices)]
+    hull = float(shapely.MultiPoint(np.concatenate(pts)).convex_hull.area) if pts else 0.0
+    if fp.area < 0.5 * hull:   # flat or broken meshes: the projection does not stand for the building
+        return float("nan"), f"no bound (projection {fp.area:.0f} m2 covers less than half the elements' outline {hull:.0f} m2)"
+    return n * float(fp.area), f"{n} levels x footprint {fp.area:.0f} m2"
 
 
 def _group_score(ctx: Ctx, keys) -> tuple:

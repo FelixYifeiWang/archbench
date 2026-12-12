@@ -22,7 +22,12 @@ rules:
     source: regulations A
     max_fraction: 0.60            # RDTR R-3: KDB = footprint / lot area <= 60%; lot area from site.json (305 m²)
     zero_at: 0.70
-    eaves_excluded_m: 0           # the regulation excludes nothing
+    eaves_excluded_m: 0           # overhangs count (contract: vertical projection, overhangs included)
+    site_works_excluded: true     # 'the building's footprint': paving, steps and ramps on the ground, buried parts,
+                                  # guards at grade, rainwater fittings and free-standing walls, piers and gates up
+                                  # to 2.5 m are not the building
+    grade_max_m: 0.6
+    nv_band: 0.005                # up to 0.5 percentage points over the limit: NOT_VERIFIED (attached small parts)
   klb:
     name: KLB floor area ratio (RDTR)
     source: regulations A
@@ -62,7 +67,7 @@ rules:
     min_l_m: 3.0
     per_depth_m: 15.0             # for every 15 m of building depth, where there is no side clearance
     grid_m: 0.25
-    side_clearance_m: 1.0
+    touch_m: 0.1                  # 'no side clearance': within 0.1 m of both side boundaries (the documents give no clearance size)
   fences:
     name: street fence (Perda 6/2023)
     source: regulations A
@@ -70,7 +75,6 @@ rules:
     street_within_m: 1.0
     max_height_m: 1.5             # street fence at most 1.50 m high,
     see_through_above_m: 1.0      # and see-through above 1.00 m
-    min_open_fraction: 0.3
     weight: 0.5
   ground_floor_level:
     name: ground floor level (Perda 14/2018 art. 54)

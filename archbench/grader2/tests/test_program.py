@@ -122,7 +122,7 @@ def test_whole_module_runs_without_failures(tmp_path, site):
                                         "volume_first": 33, "volume_then": 23},
                             honesty={"unit_weights": {"concrete": 25, "masonry": 20, "glass": 25}})}
     checks = P.run(sub, site, spec)
-    failed = [c for c in checks if "failed to evaluate" in c.detail]
+    failed = [c for c in checks if "failed to evaluate" in c.detail or "check raised" in c.detail]
     assert not failed, [(c.name, c.detail) for c in failed]
     groups = {c.group for c in checks}
     assert {"program", "consistency", "completeness", "honesty"} <= groups
@@ -131,3 +131,57 @@ def test_whole_module_runs_without_failures(tmp_path, site):
     assert by["each level has a floor at its elevation under its spaces"].score > 0.9
     assert by["every glb node is a design.json element and vice versa"].score == 1.0
     assert by["space per person"].score == 1.0
+
+
+# ================================================================ grader v5 regressions: false failures fixed
+NV = "NOT_VERIFIED"
+PP = {"program": {"per_person": {"people": 4, "area_first": 9, "label": "9 m2 of floor per person sleeping"}}}
+
+
+def _house(tmp_path, site, w, h, drawn, name):
+    """A one-storey w x h house of two rooms; `drawn` says which rooms have a plan polygon."""
+    b = Build()
+    b.el("slab", box(-0.2, -0.2, -0.3, w + 0.2, h + 0.2, 0.0), material="concrete")
+    b.el("roof", box(-0.2, -0.2, 2.8, w + 0.2, h + 0.2, 3.1), material="concrete")
+    b.walled_room(0, 0, w / 2, h)
+    b.walled_room(w / 2, 0, w, h, skip=("w",))
+    b.space("B1", "bedroom", [(0, 0), (w / 2, 0), (w / 2, h), (0, h)], draw=drawn[0])
+    b.space("B2", "bedroom", [(w / 2, 0), (w, 0), (w, h), (w / 2, h)], draw=drawn[1])
+    return b.load(tmp_path / name, site)
+
+
+@pytest.mark.parametrize("drawn", [(False, False), (True, False)])
+def test_per_person_without_room_polygons_is_not_verified(tmp_path, site, drawn):
+    c = _check(P.check_per_person, _house(tmp_path, site, 8, 6, drawn, "big"), site, PP)
+    assert c.outcome == NV and c.passed is None and c.detail.startswith("not verified"), c.detail
+
+
+def test_per_person_upper_bound_still_fails_a_clear_shortfall(tmp_path, site):
+    c = _check(P.check_per_person, _house(tmp_path, site, 4, 3, (False, False), "small"), site, PP)
+    assert not c.outcome and c.score < 0.999 and "upper bound" in c.detail, c.detail
+
+
+def test_per_person_with_all_polygons_still_fails(tmp_path, site):
+    c = _check(P.check_per_person, _house(tmp_path, site, 4, 6, (True, True), "drawn"), site, PP)
+    assert not c.outcome and c.score < 0.999, c.detail
+
+
+def test_a_program_check_that_raises_is_not_verified(tmp_path, site, monkeypatch):
+    def boom(ctx):
+        raise ValueError("bad geometry")
+
+    monkeypatch.setattr(P, "CHECKS", [(boom, "space per person", "program")])
+    sub = _house(tmp_path, site, 8, 6, (True, True), "raise")
+    [c] = P.run(sub, site, PP)
+    assert c.outcome == NV and c.passed is None and "check raised ValueError" in c.detail, c.detail
+
+
+def test_per_person_bound_ignores_flat_meshes(tmp_path, site):
+    """Walls as zero-thickness planes and no slabs: the tiny projection is no upper bound, so not verified."""
+    b = Build()
+    for x0, y0, x1, y1 in ((0, 0, 10, 0), (0, 8, 10, 8), (0, 0, 0, 8), (10, 0, 10, 8)):
+        b.el("wall", box(x0, y0, 0.0, x1, y1, 2.8), material="masonry")
+    b.el("stair", box(4, 3, 0.0, 5, 6, 2.8), material="concrete")
+    b.space("B1", "bedroom", [(0, 0), (10, 0), (10, 8), (0, 8)], draw=False)
+    c = _check(P.check_per_person, b.load(tmp_path / "flat", site), site, PP)
+    assert c.outcome == NV, c.detail
