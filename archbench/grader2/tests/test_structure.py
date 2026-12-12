@@ -710,16 +710,20 @@ def test_timber_walls_both_ways_are_a_lateral_system_and_the_area_proxy_is_separ
     assert cs["Lateral wall area"].score < 0.999        # timber walls are not in the masonry/concrete area proxy
 
 
-@pytest.mark.parametrize("kind,ok", [("roof_garden", True), ("living", False)])
-def test_open_roof_garden_needs_no_lateral_system_of_its_own(tmp_path, kind, ok):
-    # walls both ways on L0, nothing standing on the roof: an open roof garden there sits on the diaphragm below, an
-    # enclosed room there would need walls or frames of its own
+@pytest.mark.parametrize("kind,glass,ok", [("roof_garden", False, True), ("living", True, False), ("living", False, None)])
+def test_open_roof_garden_needs_no_lateral_system_of_its_own(tmp_path, kind, glass, ok):
+    # walls both ways on L0, nothing standing on the roof: an open roof garden there sits on the diaphragm below; an
+    # enclosed room there (glazed all round) would need walls or frames of its own; a room declared there with nothing
+    # drawn across the storey cannot be judged
     site = make_site("city")
     els = [el("WX", "wall", "concrete", box(20, 20, 0.0, 26, 20.2, 3.0)),
            el("WY", "wall", "concrete", box(20, 20.2, 0.0, 20.2, 26, 3.0)),
            el("FX", "foundation", "concrete", box(19.8, 19.8, -1.2, 26.2, 20.4, 0.0)),
            el("FY", "foundation", "concrete", box(19.8, 20.4, -1.2, 20.4, 26.2, 0.0)),
            el("SL", "slab", "concrete", box(20, 20, 3.0, 26, 26, 3.2))]
+    if glass:
+        els += [el("GS", "glazing", "glass", box(20.5, 20.5, 3.2, 25.5, 20.52, 5.8)),
+                el("GW", "glazing", "glass", box(20.5, 20.52, 3.2, 20.52, 25.5, 5.8))]
     sp = [{"id": "S01", "name": "Roof", "type": kind, "level": "L1", "area_m2": 25.0,
            "poly": rect(20.5, 20.5, 25.5, 25.5)}]
     sub = write_submission(tmp_path, els, site, spaces=sp, levels=L01)
@@ -803,3 +807,132 @@ def test_an_element_with_no_load_path_cannot_govern_bending(tmp_path):
     assert not td.elements["FB"]["grounded"]
     assert "FB (timber)" in b.detail and "no load path" in b.detail
     assert b.passed is not False and b.ratio < 1.0, b.detail
+
+
+# ---------------------------------------------------------------- v5.1: blocking failures must be certain
+def _sloped_site(kind="meadow", drop=0.6):
+    """The flat test site with one terrain grid node (x 32, y 30) lowered by `drop`: the cell x 30-32, y 30-32 has a
+    relief of `drop` between its nodes."""
+    site = make_site(kind)
+    site._z[30, 31] = -drop
+    return site
+
+
+@pytest.mark.parametrize("drop,outcome", [(0.0, "FAIL"), (0.6, "NOT_VERIFIED")])
+def test_gap_to_the_terrain_within_the_grid_relief_is_not_verified(tmp_path, drop, outcome):
+    # a wall 0.3 m above the terrain: a certain gap on a flat grid; on a grid whose nodes under it differ by 0.6 m the
+    # terrain between the nodes is not known that well (the contract does not say how the grid is interpolated)
+    site = _sloped_site(drop=drop)
+    els = [el("W", "wall", "concrete", box(30.5, 30.5, 0.3, 30.7, 31.5, 3.0))]
+    sub = write_submission(tmp_path, els, site)
+    c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
+    assert (c.outcome or ("FAIL" if c.passed is False else "PASS")) == outcome, c.detail
+    assert "terrain grid relief there" in c.detail
+
+
+def test_an_element_typed_other_carries_what_rests_on_it(tmp_path):
+    # a plinth typed "other" in a material that is not structural, with a slab on it: the slab has a path (whether the
+    # plinth is strong enough is a strength question)
+    els = [el("PL", "other", "render", box(30, 30, 0.0, 32, 32, 1.0)),
+           el("SLX", "slab", "concrete", box(30, 30, 1.0, 32, 32, 1.2))]
+    cs, td = lp(tmp_path, els)
+    assert td.elements["SLX"]["grounded"], td.elements["SLX"]["supports"]
+    assert cs["Load path to the ground"].passed is True, cs["Load path to the ground"].detail
+
+
+def test_wall_runs_typed_other_leave_the_lateral_system_not_verified(tmp_path):
+    site = make_site("city")
+    els = [el("WX", "other", "concrete", box(20, 20, 0.0, 26, 20.2, 3.0)),
+           el("WY", "other", "concrete", box(20, 20.2, 0.0, 20.2, 26, 3.0)),
+           el("SL", "slab", "concrete", box(20, 20, 3.0, 26, 26, 3.2))]
+    sp = [{"id": "S01", "name": "Living", "type": "living", "level": "L0", "area_m2": 25.0,
+           "poly": rect(20.5, 20.5, 25.5, 25.5)}]
+    sub = write_submission(tmp_path, els, site, spaces=sp, levels=L01)
+    c = checks(sub, site, spec_for("city-lot-house"))["Lateral system in both directions"]
+    assert c.outcome == "NOT_VERIFIED" and "typed other" in c.detail, c.detail
+
+
+def _timber_roof(tmp_path, layers, span):
+    els = [el("WA", "wall", "concrete", box(20, 20, 0.0, 20.2, 24, 3.0)),
+           el("WB", "wall", "concrete", box(20.2 + span, 20, 0.0, 20.4 + span, 24, 3.0)),
+           el("RT", "roof", "timber", box(20, 20, 3.0, 20.4 + span, 24, 3.0 + sum(t for _, t in layers)),
+              layers=[{"material": m, "thickness": t} for m, t in layers])]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    return find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+
+
+def test_timber_and_insulation_build_up_may_be_rafters_with_insulation_between(tmp_path):
+    # 2 x 19 mm boards around 200 mm of mineral wool over 5 m: fails as drawn, passes as a 238 mm rafter zone
+    b = _timber_roof(tmp_path, [("timber", 0.019), ("mineral_wool", 0.2), ("timber", 0.019)], 5.0)
+    assert b.outcome == "NOT_VERIFIED" and "rafters" in b.detail, b.detail
+
+
+def test_timber_build_up_failing_in_both_readings_reports_the_favourable_ratio(tmp_path):
+    # 19 mm boards on 40 mm of mineral wool over 12 m fail either way: the ratio is the solid-timber reading's
+    b = _timber_roof(tmp_path, [("timber", 0.019), ("mineral_wool", 0.04)], 12.0)
+    assert b.passed is False and "read as solid timber" in b.detail, b.detail
+    lit = float(b.detail.split("RT (timber) ")[1].split(",")[0])
+    assert 1.02 < b.ratio < 0.5 * lit, (b.ratio, lit)
+
+
+def test_load_hung_on_a_beam_is_not_in_the_gross_failure_ratio(tmp_path):
+    # a concrete slab with no support fixed to the side of a timber beam (a heuristic "hung" connection): the beam fails
+    # under it, but the ratio that decides gross failure counts only what the grader knows: the beam's own loads
+    els = [el("WA", "wall", "concrete", box(20, 20, 0.0, 20.2, 22, 3.0)),
+           el("WB", "wall", "concrete", box(24.0, 20, 0.0, 24.2, 22, 3.0)),
+           el("BM", "beam", "timber", box(20, 21.85, 3.0, 24.2, 22.0, 3.2)),
+           el("HS", "slab", "concrete", box(20.5, 22.0, 3.0, 23.7, 25.0, 3.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    td = structure.load_takedown(sub, site, spec_for("meadow-villa"))
+    assert td._side[td.model.ids.index("HS")][0] == "hung"
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.passed is False and b.value > 2.0 and b.ratio < 1.0, (b.value, b.ratio, b.detail)
+
+
+def test_treads_stacked_on_each_other_are_not_checked_as_spans(tmp_path):
+    # a stone stair drawn as treads, each resting on half of the one below and cantilevering past it: whether fill is
+    # under the overhangs is not drawn, so their bending is not verified
+    els = [el("PAD", "slab", "concrete", box(19.8, 19.8, -0.2, 21.2, 21.2, 0.0))]
+    for i in range(6):
+        els.append(el(f"T{i}", "stair", "stone", box(20 + 0.5 * i, 20, 0.04 * i, 21 + 0.5 * i, 21, 0.04 * (i + 1))))
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "stacked stair" in b.detail, b.detail
+
+
+def test_a_post_touching_the_ground_at_one_raster_cell_is_not_a_measured_bearing(tmp_path):
+    import trimesh
+    # a 0.2 m post standing 0.3 m above the terrain except for a 50 mm pin: its contact is a raster artifact
+    post = trimesh.util.concatenate([box(30, 30, 0.3, 30.2, 30.2, 3.0), box(30.075, 30.075, 0.0, 30.125, 30.125, 0.3)])
+    els = [el("P1", "column", "concrete", post), el("CAP", "slab", "concrete", box(29.6, 29.6, 3.0, 30.6, 30.6, 3.3))]
+    site = make_site("city")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = find(checks(sub, site, spec_for("city-lot-house")), "Bearing")
+    assert c.outcome == "NOT_VERIFIED" and "raster artifact" in c.detail, c.detail
+
+
+@pytest.mark.parametrize("name,ok", [("Bike and garden store", True), ("Garden store", False)])
+def test_a_bike_store_takes_the_parking_floor_level(tmp_path, name, ok):
+    # city: rooms at +0.35, parking at +0.25; a store at +0.30 named for bikes is parking
+    site = make_site("city")
+    els = [el("SL", "slab", "concrete", box(20, 20, 0.1, 26, 26, 0.3))]
+    sp = [{"id": "S01", "name": name, "type": "storage", "level": "L0", "area_m2": 25.0,
+           "poly": rect(20.5, 20.5, 25.5, 25.5)}]
+    sub = write_submission(tmp_path, els, site, spaces=sp, levels=[{"id": "L0", "elevation": 0.3, "floor_to_floor": 3.0}])
+    c = checks(sub, site, spec_for("city-lot-house"))["Floors above the flood"]
+    assert c.passed is ok, c.detail
+
+
+def test_part_of_a_room_with_no_floor_drawn_is_not_measured_on_the_footing(tmp_path):
+    # half the room has a slab at +0.4; under the other half only a raft-like footing top at +0.15 is drawn
+    site = make_site("city")
+    els = [el("SL", "slab", "concrete", box(20, 20, 0.2, 26, 23, 0.4)),
+           el("FT", "foundation", "concrete", box(20, 23, -0.8, 26, 26, 0.15))]
+    sp = [{"id": "S01", "name": "Room", "type": "living", "level": "L0", "area_m2": 25.0,
+           "poly": rect(20.5, 20.5, 25.5, 25.5)}]
+    sub = write_submission(tmp_path, els, site, spaces=sp, levels=[{"id": "L0", "elevation": 0.4, "floor_to_floor": 3.0}])
+    c = checks(sub, site, spec_for("city-lot-house"))["Floors above the flood"]
+    assert c.outcome == "NOT_VERIFIED" and "no floor drawn" in c.detail, c.detail
