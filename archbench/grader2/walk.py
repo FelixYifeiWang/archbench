@@ -1493,7 +1493,7 @@ def check_ramps(nav: NavGraph, w: dict) -> list:
             continue
         a = m.area_faces[sl]
         slopes = np.tan(np.arccos(np.clip(nz[sl], -1, 1)))
-        big = a >= 0.1 * a.sum()
+        big = a >= 0.1 * a.max()                 # the main faces; a surface split into many faces has none over 10% of the sum
         slope = float(slopes[big].max())
         k = np.argmax(np.where(big, a, 0))
         g = m.face_normals[sl][k, :2]

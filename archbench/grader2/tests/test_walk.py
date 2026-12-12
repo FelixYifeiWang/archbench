@@ -532,3 +532,19 @@ def test_reach_across_a_slot_in_the_floor_is_lenient_only(tmp_path, site):
     _, c = connected_components(nav.A_nav, directed=False)
     _, cr = connected_components(nav.A_nav_r, directed=False)
     assert c[a] != c[b] and cr[a] == cr[b]
+
+
+def test_ramp_split_into_many_faces_is_measured(tmp_path, site):
+    """A ramp whose sloped surface is meshed as many equal triangles (none over 10% of the total) is measured,
+    not raised (meadow oaGF4RU)."""
+    import trimesh
+    h = two_rooms()
+    r = box(-4.0, 1.0, 0.0, 0.0, 2.2, 0.1)
+    v = r.vertices.copy()
+    v[:, 2] += (v[:, 0] + 4.0) * 0.08                # 1:12.5, rising to the entrance side
+    r = trimesh.Trimesh(v, r.faces).subdivide().subdivide()
+    assert (r.face_normals[:, 2] > 0.9).sum() > 10
+    h.add("RP1", "ramp", r)
+    c = checks(h.load(tmp_path, site), site)
+    assert "check raised" not in c["Ramps"].detail, c["Ramps"].detail
+    assert "RP1: slope 1:12.5" in c["Ramps"].detail, c["Ramps"].detail
