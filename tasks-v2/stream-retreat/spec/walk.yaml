@@ -52,6 +52,9 @@ walk:
     height: 0.91            # RA: "at least 0.91 m (36 in) high,
     height_stair: 0.86      #      or 0.86 m along the side of a stair"
     gaps: [[99, 0.10]]      # RA: "a 0.10 m (4 in) sphere must not pass through it"
+    water_access_height: 3.5  # grader policy: the rules given do not address a way into the water; edges of open
+                              # spaces whose drop lands in the stream, up to 3.5 m over its normal level (the bank top
+                              # is 3.0 m over the water above the falls), are not verified
 
   routes:
     - name: staff between their rooms, the kitchen and the cars, not through our bedrooms
@@ -59,7 +62,7 @@ walk:
       # B "Must never happen: the staff's way between their rooms, the cars and the kitchen passing through our
       # bedrooms"; B "Staff: A bedroom each and a shower room, near the kitchen and the cars".
       between:
-        - [{types: [bedroom], users: [staff]}]
+        - [{types: [bedroom], users: [staff]}, {types: [bedroom], name: "staff|housekeep|maid|driver|chauffeur|cook|nanny"}]
         - [{types: [kitchen]}]
         - [{types: [carport, garage]}]
       avoid: [{types: [bedroom, dressing], users: [family, guest]}]
@@ -68,9 +71,11 @@ walk:
       # B "We would love to get into the water from the house without a long walk round"; B "A way into the
       # water: A plunge pool in the stream, or steps down to it"; B "Should be close: the way down to the water
       # and the living room". Walk from the living room to within 1 m of the stream at most 0.6 m above its
-      # normal level, or to a plunge-pool space. Full credit within 30 m of walking, none beyond 100 m
+      # normal level. Full credit within 30 m of walking, none beyond 100 m
       # (grader norm for "without a long walk round").
       from: {types: [living, family_room]}
-      to: [water, {name: "plunge|pool|bathing"}]
+      to: [water]           # by position only: a floor within 1 m of the stream and at most 0.6 m above its normal
+                            # level (a plunge pool in the stream or steps down to it is found there); a space named
+                            # "bathing" or "pool" that stands high over the water is no way into it
       each: false
       max_distance: [30, 100]

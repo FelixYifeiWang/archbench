@@ -7,7 +7,8 @@ walk:
   margin: 3.0
   body_height: 1.95
   body_radius: 0.30
-  max_step: 0.22          # RB risers <= 0.18 m; the 0.25 m flood step at the door is climbed, a 0.5 m ledge is not
+  max_step: 0.25          # RB risers <= 0.18 m; the 0.25 m flood step at the door is climbed (floors >= +0.35 over
+                          # ground at +0.15 to +0.10), a 0.5 m ledge is not
   max_slope_deg: 40
   roof_max_slope_deg: 10
   snap_radius: 5.0        # site.json access "street-frontage" (6.1, 0); the gate is anywhere on the 12.2 m frontage

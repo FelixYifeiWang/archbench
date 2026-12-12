@@ -33,6 +33,8 @@ T = {t: i for i, t in enumerate(TYPES)}
 WALK_TYPES = ("slab", "stair", "ramp", "site", "foundation", "roof", "terrain")
 WALK_CODES = np.array([T[t] for t in WALK_TYPES])
 GROUND_CODES = np.array([T["terrain"], T["site"]])
+SLIVER = 0.20       # a "doorway" narrower than this, jamb to jamb, is a strip under a wall's edge, not a door
+DOOR_TOL = 0.005    # a door (or egress opening) this little under the width or height needed passes
 HEAD_CODES = np.array([T["wall"], T["glazing"]])
 NONE, OUT = -1, -2
 
@@ -42,7 +44,11 @@ DEFAULTS = {
     "max_columns": 1_600_000,
     "body_height": 1.95,
     "body_radius": 0.30,
+    "lenient_height": 1.50,  # "can it be reached at all": stooping under a beam or a stair soffit...
+    "lenient_radius": 0.20,  # ...and sidling through an opening of about 0.45 m (at this grid); else not verified
     "max_step": 0.22,
+    "lenient_step": 0.05,    # ...or by a step this much higher than max_step, or over a slot up to two cells
+                             # wide in the floor (a gap between slabs under a threshold); else not verified
     "max_slope_deg": 40.0,   # steepest walkable surface
     "roof_max_slope_deg": 10.0,  # roofs walked on are terraces: flat
     "raw_clear_min": 1.20,   # a floor point counts for rooms, doors and drops with this much above it
@@ -72,6 +78,67 @@ def _is_door_glass(e) -> bool:
     """Glass typed `glazing` that belongs to a door leaf (open, like any door)."""
     text = " ".join(str(v) for v in (e.id, e.meta.get("name", ""), e.meta.get("what", ""))).lower()
     return bool(re.search(r"door", text)) or bool(e.meta.get("door"))
+
+
+_LEAF_RE = re.compile(r"(?<![a-z])(door|gate)")   # "garage door", "FENCE-GATE-STEEL"; not "outdoor"
+_GLASS_DOOR_RE = re.compile(r"\bdoors?\b")
+FLOOR_TYPES = ("slab", "stair", "site", "foundation", "roof", "ramp")
+
+
+def _floor_below(e, floors, elevations) -> float:
+    """Top of the highest floor under an element (floor elements overlapping it in plan, else level elevations)."""
+    b = e.mesh.bounds
+    fz = -np.inf
+    for f in floors:
+        c = f.mesh.bounds
+        if c[1, 0] < b[0, 0] - 0.3 or c[0, 0] > b[1, 0] + 0.3 or c[1, 1] < b[0, 1] - 0.3 or c[0, 1] > b[1, 1] + 0.3:
+            continue
+        if c[1, 2] <= b[0, 2] + 0.05:
+            fz = max(fz, float(c[1, 2]))
+    if not np.isfinite(fz):
+        fz = max((el for el in elevations if el <= b[0, 2] + 0.05), default=-np.inf)
+    return fz
+
+
+def _leaf_reason(e, elevations, max_step, floors=()) -> str:
+    """Why an element is an open door or gate leaf (contract: "Door leaves ... are taken to be open"), or "".
+
+    - typed `door`;
+    - glazing marked `door`, or called a door with its bottom within 0.3 m of the floor below (window glass in a
+      wall named "...door..." is not a leaf);
+    - site works, guards, fixtures, other (and thin walls) whose id, name or description says door or gate,
+      e.g. a steel gate drawn as site works; the city regulations allow a front gate;
+    - glazing with `openable` >= 0.5 from floor level (sill within a step of a level) to at least 1.9 m above it:
+      a glazed sliding or French door, whatever it is called.
+    """
+    if e.type == "door":
+        return "door"
+    if len(e.mesh.faces) == 0:
+        return ""
+    b = e.mesh.bounds
+    zlo, zhi = float(b[0, 2]), float(b[1, 2])
+    text = " ".join(str(v) for v in (e.id, e.meta.get("name", ""), e.meta.get("what", ""))).lower()
+    if e.type == "glazing":
+        if e.meta.get("door"):
+            return "marked door"
+        if _GLASS_DOOR_RE.search(text) and zlo - _floor_below(e, floors, elevations) <= 0.3 + 1e-6:
+            return "named door"
+    elif e.type in ("site", "guard", "fixture", "other", "wall") and (_LEAF_RE.search(text) or e.meta.get("door")):
+        v = np.asarray(e.mesh.vertices)[:, :2]
+        if len(v) >= 3:   # a leaf is thin: its narrow plan dimension is a gate or door thickness
+            c = v - v.mean(axis=0)
+            ev = np.linalg.eigh(c.T @ c)[1]
+            span = np.ptp(c @ ev, axis=0)
+            if float(span.min()) <= 0.30 and zhi - zlo >= 0.8 and zhi - zlo <= 3.5:
+                return "named " + ("gate" if "gate" in text else "door")
+    if e.type == "glazing":
+        try:
+            op = float(e.meta.get("openable") or 0.0)
+        except (TypeError, ValueError):
+            op = 0.0
+        if op >= 0.5 and any(zlo <= el + max_step + 1e-6 and zhi >= el + 1.9 for el in elevations):
+            return f"openable {op:g} from the floor"
+    return ""
 
 
 def _cast(scene, origins, dirs, multiple=False, chunk=400_000):
@@ -143,20 +210,32 @@ class NavGraph:
     # ------------------------------------------------------------ scene and grid
     def _build_scene(self):
         keep = {}
-        self.door_glass = []
+        self.door_glass = []      # leaves other than typed doors that are taken as open, with the reason
+        self.leaves = {}          # every open leaf: id -> reason
+        elev = [float(self.sub.elevation(l)) for l in self.sub.level_order]
+        elev = [v for v in elev if np.isfinite(v)]
+        floors = [f for f in self.sub.elements.values() if f.type in FLOOR_TYPES and len(f.mesh.faces)]
         for k, e in self.sub.elements.items():
-            if e.type == "door":
-                continue
-            if e.type == "glazing" and _is_door_glass(e):
-                self.door_glass.append(k)
+            why = _leaf_reason(e, elev, float(self.cfg["max_step"]), floors)
+            if why:
+                self.leaves[k] = why
+                if e.type != "door":
+                    self.door_glass.append(k)
                 continue
             keep[k] = e
         if self.door_glass:
-            self.notes.append(f"glazing taken as open door leaves: {', '.join(self.door_glass[:5])}")
+            self.notes.append("taken as open door or gate leaves: "
+                              + ", ".join(f"{k} ({self.leaves[k]})" for k in self.door_glass[:5]))
         self.elements = keep
         self.scene = RayScene(SimpleNamespace(elements=keep, site=self.site), with_terrain=self.site is not None)
         if self.scene.mesh is None:
             raise ValueError("nothing to walk on: no elements and no terrain")
+        # the built elements alone: the terrain is not modelled by the design (contract: "Leave out the terrain"),
+        # so it is cut away wherever the design builds below it; sideways probes and headroom rays ignore it
+        self.scene_b = RayScene(SimpleNamespace(elements=keep, site=None), with_terrain=False) \
+            if self.site is not None else self.scene
+        if self.scene_b.mesh is None:
+            self.scene_b = self.scene
         n = len(self.scene.ids)
         self.el_code = np.array([T.get(self.scene.types[i], T["other"]) for i in range(n)] or [0], dtype=np.int16)
         self.el_wt = np.array([bool(keep[i].mesh.is_watertight) for i in self.scene.ids] or [False])
@@ -224,6 +303,8 @@ class NavGraph:
         n = len(hc)
         self.hit_any_elem = np.zeros(nx * ny, dtype=bool)
         self.hit_any_elem[hc[code != T["terrain"]]] = True
+        # built hits per column, ascending z, to ask "is this column inside an element at height z?"
+        self._hits = (hc[code != T["terrain"]], hz[code != T["terrain"]], hnz[code != T["terrain"]])
 
         # floor-like surfaces for drops: upward faces of walkable types, and the terrain (water bed too)
         fl = np.isin(code, WALK_CODES) & ((hnz > 0.5) | (~wt & (np.abs(hnz) > 0.5)))
@@ -243,6 +324,13 @@ class NavGraph:
         nxt = np.r_[Q[1:], n] if n else idx
         nxt_ok = nxt < n
         nxt_ok[nxt_ok] &= hc[nxt[nxt_ok]] == hc[nxt_ok]
+
+        # terrain directly over a surface (the hit just above it in its column): how deep it is buried
+        up = np.r_[-1, idx[:-1]] if n else idx
+        up_ok = (up >= 0)
+        up_ok[up_ok] &= hc[up[up_ok]] == hc[up_ok]
+        upi = np.where(up_ok, up, 0)
+        terr_over = np.where(up_ok & (code[upi] == T["terrain"]), hz[upi] - hz, 0.0)
 
         pv = np.where(prev_ok, prev, 0)
         clear = np.where(prev_ok, hz[pv] - hz, np.inf)
@@ -284,11 +372,33 @@ class NavGraph:
         self.el = he[sel]
         self.code = code[sel]
         self.clear = clear[sel]
+        self.terr_over = terr_over[sel]
         self.ceil_code = ceil_code[sel]
         self.N = len(sel)
         self.key = self.col * self.KZ + (self.z - self.zmin)
         if self.N == 0:
             raise ValueError("no walkable surface found")
+        bc, bz, bn = self._hits
+        o = np.lexsort((bz, bc))
+        self.b_col, self.b_z, self.b_nz = bc[o], bz[o], bn[o]
+        self.b_key = self.b_col * self.KZ + (self.b_z - self.zmin)
+        del self._hits
+
+    def occupied(self, tcol, tz):
+        """True where the point (column, height) lies inside or under the top of a built element: the first built
+        surface above it faces up (a wall, a column, a counter, a guard seen from inside). Terrain is ignored."""
+        tcol = np.asarray(tcol)
+        key = tcol * self.KZ + (np.asarray(tz, dtype=float) - self.zmin)
+        i = np.searchsorted(self.b_key, key, side="right")
+        ic = np.clip(i, 0, max(len(self.b_key) - 1, 0))
+        if len(self.b_key) == 0:
+            return np.zeros(len(tcol), dtype=bool)
+        out = (i < len(self.b_key)) & (self.b_col[ic] == tcol) & (self.b_nz[ic] > 0.2)
+        # a wall's top flush with a ceiling's underside: two faces at one height, either may sort first
+        j = np.clip(ic + 1, 0, len(self.b_key) - 1)
+        out |= (i < len(self.b_key)) & (j > ic) & (self.b_col[j] == tcol) & (self.b_nz[j] > 0.2) \
+            & (self.b_key[j] - self.b_key[ic] < 1e-3)
+        return out
 
     def find(self, tcol, tz, tol, valid=None):
         """Index of the node in column tcol within tol of tz (closest), or -1."""
@@ -314,7 +424,7 @@ class NavGraph:
 
     # ------------------------------------------------------------ edges
     def _build_edges(self):
-        cfg, h = self.cfg, self.h
+        cfg = self.cfg
         nb = {}
 
         def nbr(dx, dy):
@@ -330,12 +440,35 @@ class NavGraph:
                 ok &= (nbr(dx, 0) >= 0) & (nbr(0, dy) >= 0)   # no cutting corners
             us.append(np.nonzero(ok)[0])
             vs.append(j[ok])
+        n_std = sum(len(u) for u in us)
+        # steps a little higher than max_step, for the lenient body only (straight across, never diagonal)
+        hi = float(cfg["max_step"]) + float(cfg.get("lenient_step", 0.0))
+        for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            j = self.neighbour(dx, dy, tol=hi)
+            ok = (j >= 0) & (nbr(dx, dy) < 0)
+            ok &= np.where(ok, self.z[np.maximum(j, 0)] > self.z, False)   # each high step once, from below
+            us.append(np.nonzero(ok)[0])
+            vs.append(j[ok])
+        # a slot up to two cells wide in the floor (a gap between two slabs under a threshold, about 0.3 m at most)
+        # is stepped over: lenient body only
+        for k in (2, 3):
+            for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                j = self.neighbour(k * dx, k * dy)
+                ok = j >= 0
+                for m in range(1, k):
+                    ok &= nbr(m * dx, m * dy) < 0
+                zj = self.z[np.maximum(j, 0)]
+                ok &= (zj > self.z) | ((zj == self.z) & (dx + dy > 0))     # each slot once
+                us.append(np.nonzero(ok)[0])
+                vs.append(j[ok])
         eu, ev = np.concatenate(us), np.concatenate(vs)
+        is_std = np.arange(len(eu)) < n_std
         # thin obstacles (glass, balustrades) can fall between the columns: probe each edge sideways
         from scipy.ndimage import binary_dilation
         near = binary_dilation(self.hit_any_elem.reshape(self.ny, self.nx), iterations=2).ravel()
         probe = np.nonzero(near[self.col[eu]] | near[self.col[ev]])[0]
         blocked = np.zeros(len(eu), dtype=bool)
+        high = np.zeros(len(eu), dtype=bool)      # blocked at body height (1.1 m): a hard obstacle for the body
         if len(probe):
             u, v = eu[probe], ev[probe]
             zb = np.maximum(self.z[u], self.z[v])
@@ -343,20 +476,37 @@ class NavGraph:
             L = np.linalg.norm(dxy, axis=1)
             for hh in (0.5, 1.1):
                 o = np.column_stack([self.x[u], self.y[u], zb + hh])
-                dd = _first_dist(self.scene, o, dxy)
-                blocked[probe] |= dd <= L + 1e-6
-        k = ~blocked
+                dd = _first_dist(self.scene_b, o, dxy)    # built elements only: terrain is cut away
+                hit = dd <= L + 1e-6
+                blocked[probe] |= hit
+                if hh > 1.0:
+                    high[probe] |= hit
+        # nodes beside a thin obstacle at body height (glass, a balustrade, a slender post between the columns)
+        self.thin_hard = np.zeros(self.N, dtype=bool)
+        self.thin_hard[eu[high & is_std]] = True
+        self.thin_hard[ev[high & is_std]] = True
+        k = ~blocked & is_std
         self.eu, self.ev = eu[k], ev[k]
-        dz = self.z[self.ev] - self.z[self.eu]
-        dxy = h * np.hypot(self.ix[self.ev] - self.ix[self.eu], self.iy[self.ev] - self.iy[self.eu])
-        self.ew = np.sqrt(dxy ** 2 + dz ** 2)
-        self.n_blocked_edges = int(blocked.sum())
+        self.ew = self._weights(self.eu, self.ev)
+        k = ~blocked & ~is_std
+        self.eu_hi, self.ev_hi = eu[k], ev[k]
+        self.ew_hi = self._weights(self.eu_hi, self.ev_hi)
+        self.n_blocked_edges = int((blocked & is_std).sum())
 
-    def graph(self, mask=None):
+    def _weights(self, u, v):
+        dz = self.z[v] - self.z[u]
+        dxy = self.h * np.hypot(self.ix[v] - self.ix[u], self.iy[v] - self.iy[u])
+        return np.sqrt(dxy ** 2 + dz ** 2)
+
+    def graph(self, mask=None, high_steps=False):
+        """Walking graph over `mask`; with high_steps, also the steps up to max_step + lenient_step."""
         from scipy.sparse import csr_matrix
 
         k = slice(None) if mask is None else (mask[self.eu] & mask[self.ev])
         u, v, w = self.eu[k], self.ev[k], self.ew[k]
+        if high_steps and len(self.eu_hi):
+            k = slice(None) if mask is None else (mask[self.eu_hi] & mask[self.ev_hi])
+            u, v, w = np.r_[u, self.eu_hi[k]], np.r_[v, self.ev_hi[k]], np.r_[w, self.ew_hi[k]]
         return csr_matrix((np.r_[w, w], (np.r_[u, v], np.r_[v, u])), shape=(self.N, self.N))
 
     def _degree(self, mask):
@@ -381,11 +531,48 @@ class NavGraph:
         d = self._dist(self.A_raw, braw, lim)
         self.clear_raw = np.where(np.isfinite(d), d, lim) + h / 2
         self.navh = self.clear >= cfg["body_height"]
-        bn = np.nonzero(self.navh & (self._degree(self.navh) < 8))[0]
-        d = self._dist(self.graph(self.navh), bn, lim)
-        self.clear_nav = np.where(self.navh, np.where(np.isfinite(d), d, lim) + h / 2, 0.0)
+        # the body's width is kept clear of hard obstacles only (walls, columns, glazing, solids at body height),
+        # not of steps, drops, low ceilings or low objects: those stop a step across, not a body walking beside them
+        self.clear_nav = self._hard_clearance(self.navh, lim)
         self.nav = self.navh & (self.clear_nav >= cfg["body_radius"] - 1e-6)
         self.A_nav = self.graph(self.nav)
+        # a lenient body for "can it be reached at all": stooping (1.50 m) and sidling (0.20 m half-width,
+        # openings of about 0.45 m at this grid). A space reached only this way is not verified, never failed.
+        self.navh_r = self.clear >= cfg["lenient_height"]
+        self.clear_nav_r = self._hard_clearance(self.navh_r, lim)
+        self.nav_r = self.navh_r & (self.clear_nav_r >= cfg["lenient_radius"] - 1e-6)
+        self.A_nav_r = self.graph(self.nav_r, high_steps=True)
+
+    def _hard_clearance(self, mask, lim):
+        """Distance along the floor from each node of `mask` to the nearest node beside a hard obstacle: a column
+        inside or under a built element at 1.0 or 1.6 m, or a thin element met by the 1.1 m probe. Drops, steps and
+        holes in the floor (under a counter top, say) are not obstacles to the body."""
+        h = self.h
+        b = np.nonzero(mask & (self._degree(mask) < 8))[0]
+        hard = self.thin_hard[b].copy()
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if dx == dy == 0:
+                    continue
+                jx, jy = self.ix[b] + dx, self.iy[b] + dy
+                ok = (jx >= 0) & (jx < self.nx) & (jy >= 0) & (jy < self.ny)
+                col = np.where(ok, jy * self.nx + jx, 0)
+                for hh in (1.0, 1.6):
+                    hard |= ok & self.occupied(col, self.z[b] + hh)
+        # the column test misses a wall whose top is flush with the ceiling (one face hides the other): probe the
+        # neighbour columns sideways at body height too
+        rest = np.nonzero(~hard)[0]
+        if len(rest):
+            th = np.arange(8) * math.pi / 4
+            dirs = np.column_stack([np.cos(th), np.sin(th), np.zeros(8)])
+            reach = np.where(np.arange(8) % 2 == 1, h * math.sqrt(2), h)
+            bb = b[rest]
+            for hh in (1.0, 1.6):
+                O = np.repeat(np.column_stack([self.x[bb], self.y[bb], self.z[bb] + hh]), 8, axis=0)
+                dd = _first_dist(self.scene_b, O, np.tile(dirs, (len(bb), 1))).reshape(len(bb), 8)
+                hard[rest] |= (dd <= reach[None, :] + 1e-6).any(axis=1)
+        d = self._dist(self.graph(mask), b[hard], lim)
+        return np.where(mask, np.where(np.isfinite(d), d, lim) + h / 2, 0.0)
 
     # ------------------------------------------------------------ spaces
     def _next_elev(self, e):
@@ -511,16 +698,41 @@ class NavGraph:
         b = np.minimum(_first_dist(self.scene, P, -D), maxd)
         return (f + b).reshape(len(pts), nh * ndir).min(axis=1)
 
+    def jamb_widths(self, pts, heads, maxd=3.0, ndir=16):
+        """Clear width of openings, jamb to jamb along the wall: horizontal rays from each floor point (n,3) at
+        1.0 m in `ndir` directions; the wall's axis is the direction of the shortest chord (the jambs); the width is
+        the shortest chord along that axis at 0.3 m, 1.0 m and just under the head. Returns (width, two_jambs):
+        two_jambs is False where no jamb lies within `maxd` on one side at 1.0 m (an open side, not a gap)."""
+        pts = np.asarray(pts, dtype=float).reshape(-1, 3)
+        n = len(pts)
+        th = np.arange(ndir) * math.pi / ndir
+        dirs = np.column_stack([np.cos(th), np.sin(th), np.zeros(ndir)])
+        P = np.repeat(pts, ndir, axis=0) + [0.0, 0.0, 1.0]
+        D = np.tile(dirs, (n, 1))
+        f = np.minimum(_first_dist(self.scene, P, D), maxd).reshape(n, ndir)
+        b = np.minimum(_first_dist(self.scene, P, -D), maxd).reshape(n, ndir)
+        k = np.argmin(f + b, axis=1)
+        ax = dirs[k]
+        two = (f[np.arange(n), k] < maxd - 1e-6) & (b[np.arange(n), k] < maxd - 1e-6)
+        width = (f + b)[np.arange(n), k]
+        for hh in (0.3, None):
+            z = np.full(n, hh) if hh is not None else np.clip(np.asarray(heads, dtype=float) - 0.1, 0.3, 1.9)
+            Q = pts + np.column_stack([np.zeros(n), np.zeros(n), z])
+            width = np.minimum(width, np.minimum(_first_dist(self.scene, Q, ax), maxd)
+                               + np.minimum(_first_dist(self.scene, Q, -ax), maxd))
+        return width, two
+
     def _measure_door_widths(self):
+        """Doorway widths jamb to jamb (`jamb_widths`). Components narrower than SLIVER are slivers (a strip under
+        a wall's edge or in a reveal), not doorways, and are dropped."""
         c = np.array([d["center"] for d in self.doors])
         pts = np.column_stack([self.x[c], self.y[c], self.z[c]])
-        heads = np.array([d["head"] for d in self.doors])
-        hs = np.column_stack([np.full(len(c), 0.3), np.full(len(c), 1.0), np.clip(heads - 0.1, 0.3, 1.6)])
-        w = self.min_chord(pts, hs, ndir=16, maxd=3.0)
-        for d, wr in zip(self.doors, w):
-            d["ray_width"] = float(wr)
-            # the narrowest obstacle chord, unless a drop or a step narrows the way more than the jambs
-            d["width"] = float(wr) if wr <= d["grid_width"] + 3 * self.h else d["grid_width"]
+        w, two = self.jamb_widths(pts, [d["head"] for d in self.doors])
+        for d, wr, tj in zip(self.doors, w, two):
+            d["width"], d["two_jambs"] = float(wr), bool(tj)
+        self.doors = [d for d in self.doors if d["width"] >= SLIVER]
+        for i, d in enumerate(self.doors):
+            d["id"] = i
 
     # ------------------------------------------------------------ reach from the access
     def _build_reach(self):
@@ -552,6 +764,23 @@ class NavGraph:
             if len(self.sources) else np.zeros(self.N, dtype=bool)
         d = self._dist(self.A_raw, np.nonzero(self.reach_nav)[0], cfg["body_radius"] + self.h)
         self.reach_raw = np.isfinite(d)
+        # the lenient body, from the same access points (snapped to its own walkable ground)
+        _, comp_r = connected_components(self.A_nav_r, directed=False)
+        src_r = []
+        for i, _dd in self.access_nodes.values():
+            if self.nav_r[i]:
+                src_r.append(int(i))
+            else:
+                dd = self._dist(self.A_raw, [i], cfg["snap_radius"])
+                ok = np.nonzero(np.isfinite(dd) & self.nav_r & self.ground)[0]
+                if len(ok):
+                    src_r.append(int(ok[np.argmin(dd[ok])]))
+        src_r += self.sources.tolist()
+        src_r = np.array(sorted(set(src_r)), dtype=int)
+        self.reach_nav_r = np.isin(comp_r, np.unique(comp_r[src_r])) & self.nav_r if len(src_r) \
+            else np.zeros(self.N, dtype=bool)
+        d = self._dist(self.A_raw, np.nonzero(self.reach_nav_r | self.reach_nav)[0], cfg["body_radius"] + self.h)
+        self.reach_raw_r = np.isfinite(d)
 
     # ------------------------------------------------------------ public API
     def touching_nav(self, raw_nodes):
@@ -582,13 +811,15 @@ class NavGraph:
             m[np.asarray(k, dtype=int)] = False
         return m
 
-    def distances(self, sources, avoid_spaces=(), keep=()):
-        """Walking distance (m) from the nearest source to every node, on the nav graph minus avoided spaces."""
+    def distances(self, sources, avoid_spaces=(), keep=(), lenient=False):
+        """Walking distance (m) from the nearest source to every node, on the nav graph minus avoided spaces; with
+        lenient, for the lenient body (stooping, sidling, a step a little over max_step)."""
         sources = np.asarray(sources, dtype=int)
         if not avoid_spaces:
-            return self._dist(self.A_nav, sources)
-        mask = self.nav & ~self.avoid_mask(avoid_spaces, keep=(sources,) + tuple(keep))
-        return self._dist(self.graph(mask), sources)
+            return self._dist(self.A_nav_r if lenient else self.A_nav, sources)
+        base = self.nav_r if lenient else self.nav
+        mask = base & ~self.avoid_mask(avoid_spaces, keep=(sources,) + tuple(keep))
+        return self._dist(self.graph(mask, high_steps=lenient), sources)
 
     def path(self, a_nodes, b_nodes, avoid_spaces=()):
         """Shortest walk from any a node to any b node: (metres, node indices along it); (inf, []) if none."""
@@ -610,9 +841,11 @@ class NavGraph:
             out.append(int(pred[out[-1]]))
         return float(dist[j]), out[::-1]
 
-    def reachable_spaces(self) -> list:
-        """Space ids with a floor point that a body walking from the site access can touch."""
-        return [s for s in self.space_ids if self.reach_raw[self.label == self.sidx[s]].any()]
+    def reachable_spaces(self, lenient=False) -> list:
+        """Space ids with a floor point that a body walking from the site access can touch (a point labelled to the
+        space, or any floor point inside its polygon at its level: overlapping spaces share their floor)."""
+        rr = self.reach_raw_r if lenient else self.reach_raw
+        return [s for s in self.space_ids if rr[self.label == self.sidx[s]].any() or rr[self.space_raw(s)].any()]
 
     def level_nodes(self, level_id) -> np.ndarray:
         """Nav nodes of the (non-open) spaces of a level, or building nodes at its elevation if it has none."""
@@ -638,29 +871,113 @@ def _na(name, source, why):
     return Check(name, GROUP, 1.0, f"not applicable: {why}", weight=0.0, source=source)
 
 
+def _nv(name, source, why, score=0.0, value=None):
+    """Not verified: the grader cannot decide (nothing drawn to measure, ambiguous geometry, an error)."""
+    return Check(name, GROUP, score, f"not verified: {why}"[:600], value=value, source=source, passed=None,
+                 outcome="NOT_VERIFIED")
+
+
+REACH_NAME = "Reach on foot: spaces reachable from the site access"
+
+
+def _built_inside(nav, poly) -> bool:
+    import shapely
+
+    x0, y0, x1, y1 = poly.bounds
+    ix0, ix1 = int((x0 - nav.x0) / nav.h), int((x1 - nav.x0) / nav.h) + 1
+    iy0, iy1 = int((y0 - nav.y0) / nav.h), int((y1 - nav.y0) / nav.h) + 1
+    ix0, iy0 = max(ix0, 0), max(iy0, 0)
+    ix1, iy1 = min(ix1, nav.nx - 1), min(iy1, nav.ny - 1)
+    if ix1 < ix0 or iy1 < iy0:
+        return False
+    gx, gy = np.meshgrid(np.arange(ix0, ix1 + 1), np.arange(iy0, iy1 + 1))
+    col = (gy * nav.nx + gx).ravel()
+    x, y = nav.cell_xy(gx.ravel(), gy.ravel())
+    inside = shapely.contains_xy(poly, x, y)
+    return bool(nav.hit_any_elem[col[inside]].any())
+
+
+def _high_step(cfg) -> float:
+    return float(cfg["max_step"]) + float(cfg.get("lenient_step", 0.0))
+
+
+def reach_verdicts(nav):
+    """Each space: "reached", "fail", "nv: <why>" or "exempt: <why>" (see check_reach)."""
+    sub = nav.sub
+    reach = set(nav.reachable_spaces())
+    reach_r = set(nav.reachable_spaces(lenient=True))
+    out = {}
+    for s in sub.spaces:
+        sp = sub.spaces[s]
+        if s in reach:
+            out[s] = "reached"
+        elif sp.polygon is None or sp.polygon.is_empty:
+            out[s] = "nv: not drawn (no room polygon)"
+        elif len(nav.space_raw(s)) == 0:
+            if sp.type in OPEN_TYPES or sp.type in ("stair", "ramp"):
+                out[s] = f"exempt: {sp.type} with no floor of its own at its level (open to below)"
+            elif _built_inside(nav, sp.polygon):
+                out[s] = "nv: no floor at its level inside its polygon (built elements at other heights)"
+            else:
+                out[s] = "nv: nothing built inside its polygon"
+        elif s in reach_r:
+            out[s] = (f"nv: reached only by stooping (headroom under {nav.cfg['body_height']:.2f} m), sidling "
+                      f"(opening under {2 * nav.cfg['body_radius'] + 0.1:.2f} m at this grid) or a step over "
+                      f"{nav.cfg['max_step']:.2f} m (up to {_high_step(nav.cfg):.2f} m)")
+        else:
+            out[s] = "fail"
+    return out
+
+
 def check_reach(nav: NavGraph, w: dict) -> list:
+    """Every room (and terrace) can be reached on foot from the site access.
+
+    FAIL only for a space with a floor that even a lenient body (stooping to 1.50 m, sidling through about 0.45 m,
+    a step 0.05 m over max_step) cannot reach. Not verified: spaces without a polygon, without a floor at their level, or reached only by the
+    lenient body. Open spaces and stairs with no floor of their own at their level are not required.
+    """
     src = (w.get("reach") or {}).get("source", "regulations B")
     sub = nav.sub
     ids = list(sub.spaces)
     if not ids:
-        return [Check("Reach on foot", GROUP, 0.0, "no spaces in design.json", source=src)]
+        return [_nv(REACH_NAME, src, "no spaces in design.json")]
     if len(nav.sources) == 0:
-        return [Check("Reach on foot", GROUP, 0.0, "no walkable ground within "
-                      f"{nav.cfg['snap_radius']:.0f} m of the site access", value=0.0, source=src)]
-    reach = set(nav.reachable_spaces())
-    bad = []
-    for s in ids:
-        if s in reach:
-            continue
-        sp = sub.spaces[s]
-        why = "not drawn" if sp.polygon is None else \
-            ("no floor at its level" if len(nav.space_raw(s)) == 0 else "not reached")
-        bad.append(f"{_space_label(sub, s)} ({why})")
-    frac = len(reach) / len(ids)
+        return [_nv(REACH_NAME, src, f"no walkable ground within {nav.cfg['snap_radius']:.0f} m of the site access")]
+    v = reach_verdicts(nav)
+    judged = [s for s in ids if v[s] in ("reached", "fail")]
+    fails = [s for s in ids if v[s] == "fail"]
+    nvs = [s for s in ids if v[s].startswith("nv")]
+    ex = [s for s in ids if v[s].startswith("exempt")]
+    n_ok = sum(v[s] == "reached" for s in ids)
+    frac = n_ok / len(judged) if judged else 1.0
     acc = ", ".join(f"{k} (snapped {d:.1f} m)" for k, (_, d) in nav.access_nodes.items())
-    det = f"{len(reach)}/{len(ids)} spaces reachable on foot from {acc}"
-    det += (": unreachable " + "; ".join(bad)) if bad else ""
-    return [Check("Reach on foot: spaces reachable from the site access", GROUP, frac, det, value=frac, source=src)]
+    det = f"{n_ok}/{len(judged)} spaces judged are reachable on foot from {acc}"
+    if fails:
+        det += ": unreachable " + "; ".join(f"{_space_label(sub, s)} ({_why_unreached(nav, s)})" for s in fails)
+    if nvs:
+        det += "; not verified: " + "; ".join(f"{_space_label(sub, s)} ({v[s][4:]})" for s in nvs)
+    if ex:
+        det += "; not required: " + "; ".join(f"{s} ({v[s][8:]})" for s in ex)
+    if not fails and nvs:
+        return [_nv(REACH_NAME, src, det, score=frac, value=frac)]
+    return [Check(REACH_NAME, GROUP, frac, det, value=frac, source=src, passed=not fails)]
+
+
+def _why_unreached(nav, s) -> str:
+    """Evidence for an unreachable space: where the lenient body gets closest to it."""
+    raw = nav.space_raw(s)
+    reached = np.nonzero(nav.reach_nav_r | nav.reach_nav)[0]
+    if len(raw) == 0 or len(reached) == 0:
+        return "not reached"
+    rx, ry, rz = nav.x[raw], nav.y[raw], nav.z[raw]
+    from scipy.spatial import cKDTree
+
+    t = cKDTree(np.column_stack([nav.x[reached], nav.y[reached], 3.0 * nav.z[reached]]))
+    dd, ii = t.query(np.column_stack([rx, ry, 3.0 * rz]))
+    k = int(np.argmin(dd))
+    j = reached[ii[k]]
+    return (f"not reached even stooping, sidling or by a step up to {_high_step(nav.cfg):.2f} m; nearest reachable floor ({nav.x[j]:.1f}, {nav.y[j]:.1f}, "
+            f"z {nav.z[j]:.2f}) to its floor ({rx[k]:.1f}, {ry[k]:.1f}, z {rz[k]:.2f})")
 
 
 def _door_name(nav, d):
@@ -687,33 +1004,48 @@ def check_doors(nav: NavGraph, w: dict) -> list:
         if cands:
             main = max(cands, key=lambda d: d["width"])
     ws, hs, bad_w, bad_h = [], [], [], []
+    hneed = float(cfg["height"])
+    gaps = [d for d in doors if d["two_jambs"]]   # the head is judged only in a gap between two jambs
     for d in doors:
         need = float(cfg["width_main_entrance"]) if d is main else float(cfg["width"])
-        sw = ramp_score(d["width"], need, need - 0.10)
+        sw = 1.0 if d["width"] >= need - DOOR_TOL else ramp_score(d["width"], need, need - 0.10)
         ws.append(sw)
         tag = ("main entrance " if d is main else "") + _door_name(nav, d)
         if sw < 1:
-            bad_w.append(f"{tag} {d['width']:.2f} m (need {need:.2f})")
-        hneed = float(cfg["height"])
-        sh = ramp_score(d["head"], hneed, hneed - 0.15)
+            bad_w.append(f"{tag} {d['width']:.2f} m (need {need:.2f}) at ({nav.x[d['center']]:.1f}, "
+                         f"{nav.y[d['center']]:.1f}, z {d['z']:.2f})")
+    for d in gaps:
+        sh = 1.0 if d["head"] >= hneed - DOOR_TOL else ramp_score(d["head"], hneed, hneed - 0.15)
         hs.append(sh)
         if sh < 1:
-            bad_h.append(f"{tag} {d['head']:.2f} m (need {hneed:.2f})")
+            bad_h.append(f"{_door_name(nav, d)} {d['head']:.2f} m (need {hneed:.2f}) at ({nav.x[d['center']]:.1f}, "
+                         f"{nav.y[d['center']]:.1f}, z {d['z']:.2f})")
     narrow = min(doors, key=lambda d: d["width"])
-    dw = f"{len(doors)} doorways measured (horizontal rays between the jambs), {len(doors) - len(bad_w)} wide enough"
+    dw = (f"{len(doors)} doorways measured (jamb to jamb along the wall, rays at 0.3 m, 1.0 m and under the head; "
+          f"strips under {SLIVER:.2f} m are not doorways; {DOOR_TOL * 1000:.0f} mm tolerance), "
+          f"{len(doors) - len(bad_w)} wide enough")
     dw += ("; too narrow: " + "; ".join(bad_w)) if bad_w else f"; narrowest {narrow['width']:.2f} m"
     if main is not None:
         dw += f"; main entrance {_door_name(nav, main)} {main['width']:.2f} m"
     elif cfg.get("width_main_entrance"):
         dw += "; main entrance not found"
-    low = min(doors, key=lambda d: d["head"])
-    dh = f"{len(doors)} doorways: clear height from threshold to head, {len(doors) - len(bad_h)} high enough"
+    out = [Check("Door clear width", GROUP, float(np.mean(ws)), dw, value=narrow["width"], source=src)]
+    if not gaps:
+        out.append(_na("Door clear height", src, "no doorway between two jambs (open sides have no head to judge)"))
+        return out
+    low = min(gaps, key=lambda d: d["head"])
+    dh = (f"{len(gaps)} doorways between two jambs: clear height from threshold to head, "
+          f"{len(gaps) - len(bad_h)} high enough")
     dh += ("; too low: " + "; ".join(bad_h)) if bad_h else f"; lowest {low['head']:.2f} m"
-    return [Check("Door clear width", GROUP, float(np.mean(ws)), dw, value=narrow["width"], source=src),
-            Check("Door clear height", GROUP, float(np.mean(hs)), dh, value=low["head"], source=src)]
+    out.append(Check("Door clear height", GROUP, float(np.mean(hs)), dh, value=low["head"], source=src))
+    return out
 
 
 def check_hallways(nav: NavGraph, w: dict) -> list:
+    """Clear width along the way through each hall: the widest threshold at which its floor still joins all its
+    portals (doorways, other spaces, the outside), from horizontal chords at 0.5 and 1.5 m in 16 directions. A hall
+    with no floor, or whose portals its own floor does not join (no way through it), is not judged; with no hall
+    judged the check is not verified."""
     from scipy.sparse.csgraph import connected_components
 
     cfg = _section(w, "hallways")
@@ -725,18 +1057,17 @@ def check_hallways(nav: NavGraph, w: dict) -> list:
     halls = [s for s in nav.space_ids if nav.sub.spaces[s].type in types]
     if not halls:
         return [_na("Hallway width", src, "no hall or circulation space")]
-    scores, parts, worst = [], [], math.inf
+    scores, parts, worst, skipped = [], [], math.inf, []
     for sid in halls:
         nodes = nav.space_raw(sid)
         nodes = nodes[nav.navh[nodes] & (nav.door_id[nodes] < 0)]
         if len(nodes) < 3:
-            parts.append(f"{sid}: no floor")
-            scores.append(0.0)
+            skipped.append(f"{sid} (no floor)")
             continue
         if len(nodes) > 20000:
             nodes = nodes[:: int(math.ceil(len(nodes) / 20000))]
         pts = np.column_stack([nav.x[nodes], nav.y[nodes], nav.z[nodes]])
-        wl = nav.min_chord(pts, [0.5, 1.5], ndir=8, maxd=4.0)
+        wl = nav.min_chord(pts, [0.5, 1.5], ndir=16, maxd=4.0)
         inn = np.zeros(nav.N, dtype=bool)
         inn[nodes] = True
         # portals: where the hall's floor meets a doorway, another space or the outside
@@ -749,10 +1080,9 @@ def check_hallways(nav: NavGraph, w: dict) -> list:
             groups.setdefault(int(g), set()).add(int(i))
         local = {int(n): float(v) for n, v in zip(nodes, wl)}
         if len(groups) >= 2:
-            lo, hi = 0.0, float(wl.max())
             pg = [np.array(sorted(g)) for g in groups.values()]
-            for _ in range(18):
-                t = (lo + hi) / 2
+
+            def joined(t):
                 m = np.zeros(nav.N, dtype=bool)
                 m[nodes[wl >= t]] = True
                 _, comp = connected_components(nav.graph(m), directed=False)
@@ -760,16 +1090,27 @@ def check_hallways(nav: NavGraph, w: dict) -> list:
                 for g in pg:
                     gg = g[m[g]]
                     reps.append(set(comp[gg].tolist()) if len(gg) else set())
-                ok = all(reps) and set.intersection(*reps)
-                lo, hi = (t, hi) if ok else (lo, t)
+                return bool(all(reps) and set.intersection(*reps))
+
+            if not joined(0.0):
+                skipped.append(f"{sid} (its floor joins only some of its {len(pg)} doorways and openings)")
+                continue
+            lo, hi = 0.0, float(wl.max())
+            for _ in range(18):
+                t = (lo + hi) / 2
+                lo, hi = (t, hi) if joined(t) else (lo, t)
             width = lo
         else:
             width = float(np.median(list(local.values())))
         worst = min(worst, width)
-        sc = ramp_score(width, need, need - 0.15)
+        sc = 1.0 if width >= need - DOOR_TOL else ramp_score(width, need, need - 0.15)
         scores.append(sc)
         parts.append(f"{sid} {width:.2f} m")
     det = f"clear width along the way through each hall (need {need:.2f} m): " + "; ".join(parts)
+    if skipped:
+        det += "; not judged: " + ", ".join(skipped)
+    if not scores:
+        return [_nv("Hallway width", src, det)]
     return [Check("Hallway width", GROUP, float(np.mean(scores)), det,
                   value=worst if np.isfinite(worst) else None, source=src)]
 
@@ -839,7 +1180,8 @@ def _treads(nav, eids):
     return out
 
 
-def _adjacent_floor(nav, poly, z, els, below: bool):
+def _adjacent_floor(nav, poly, z, els, below: bool, with_code=False):
+    """Height of the floor next to a stair's first (below) or last tread; with_code, also its element type code."""
     import shapely
 
     g = poly.buffer(0.6)
@@ -847,10 +1189,25 @@ def _adjacent_floor(nav, poly, z, els, below: bool):
     c = np.nonzero((nav.x >= b[0]) & (nav.x <= b[2]) & (nav.y >= b[1]) & (nav.y <= b[3]) & ~np.isin(nav.el, els))[0]
     c = c[shapely.contains_xy(g, nav.x[c], nav.y[c])]
     zc = nav.z[c]
-    zc = zc[(zc >= z - 0.6) & (zc <= z + 0.02)] if below else zc[(zc >= z - 0.02) & (zc <= z + 0.6)]
+    k = (zc >= z - 0.6) & (zc <= z + 0.02) if below else (zc >= z - 0.02) & (zc <= z + 0.6)
+    zc, c = zc[k], c[k]
     if len(zc) == 0:
-        return None
-    return float(zc.max() if below else zc.min())
+        return (None, -1) if with_code else None
+    j = int(np.argmax(zc) if below else np.argmin(zc))
+    return (float(zc[j]), int(nav.code[c[j]])) if with_code else float(zc[j])
+
+
+BUILT_FLOORS = ("slab", "foundation", "roof", "ramp", "stair")
+
+
+def _is_building_floor(nav, z, code) -> bool:
+    """A floor of the building: a built floor element, or any surface at a level's elevation (a terrace slab)."""
+    if z is None:
+        return False
+    if code >= 0 and TYPES[code] in BUILT_FLOORS:
+        return True
+    el = [nav.sub.elevation(l) for l in nav.sub.level_order]
+    return any(np.isfinite(e) and abs(z - e) <= 0.05 for e in el)
 
 
 def _proj(poly, u):
@@ -861,23 +1218,22 @@ def _proj(poly, u):
 
 
 def _headroom(nav, pts):
-    """Clear height straight up from each point, and the element it meets. An upward face of a closed solid
-    means the point is inside that solid (two elements overlap there): it is no ceiling, so it is passed."""
+    """Clear height straight up from each point, and the element it meets (built elements only: terrain over a
+    tread is cut away). An upward face of a closed solid means the point is inside that solid (two elements overlap
+    there): it is no ceiling, so it is passed."""
     n = len(pts)
     out, by = np.full(n, np.inf), [None] * n
-    ray, dist, el, nz = _cast(nav.scene, pts, np.tile([0.0, 0.0, 1.0], (n, 1)), multiple=True)
+    scene = getattr(nav, "scene_b", nav.scene)
+    ray, dist, el, nz = _cast(scene, pts, np.tile([0.0, 0.0, 1.0], (n, 1)), multiple=True)
     if len(ray) == 0:
         return out, by
-    solid = getattr(nav, "_solid", None)
-    if solid is None:
-        els = nav.sub.elements
-        solid = np.array([bool(els[i].is_solid) if i in els else False for i in nav.scene.ids])
-        nav._solid = solid
+    els = nav.sub.elements
+    solid = np.array([bool(els[i].is_solid) if i in els else False for i in scene.ids])
     inside = (nz > 0.1) & (el >= 0) & (solid[np.clip(el, 0, None)] if len(solid) else False)
     keep = (dist >= -1e-9) & ~inside
     for r, d, e in zip(ray[keep], np.maximum(dist[keep], 0.0), el[keep]):
         if d < out[r]:
-            out[r], by[r] = float(d), (nav.scene.ids[e] if e >= 0 else "the ground")
+            out[r], by[r] = float(d), (scene.ids[e] if e >= 0 else "the ground")
     return out, by
 
 
@@ -895,12 +1251,14 @@ def measure_stair(nav, eids, cfg) -> dict:
     if not tr:
         res["error"] = "no tread surfaces"
         return res
-    zb = _adjacent_floor(nav, tr[0]["poly"], tr[0]["z"], els, True)
+    zb, cb = _adjacent_floor(nav, tr[0]["poly"], tr[0]["z"], els, True, with_code=True)
     if zb is not None and zb >= tr[0]["z"] - 0.02:
         tr = tr[1:]
-    zt = _adjacent_floor(nav, tr[-1]["poly"], tr[-1]["z"], els, False) if tr else None
+    zt, ct = _adjacent_floor(nav, tr[-1]["poly"], tr[-1]["z"], els, False, with_code=True) if tr else (None, -1)
     if tr and zt is not None and zt <= tr[-1]["z"] + 0.02:
         tr = tr[:-1]
+    # garden steps: neither end at a floor of the building (terrain or site works at no level's height)
+    res["landscape"] = not (_is_building_floor(nav, zb, cb) or _is_building_floor(nav, zt, ct))
     if not tr:
         res["error"] = "no treads between the floors"
         return res
@@ -924,7 +1282,7 @@ def measure_stair(nav, eids, cfg) -> dict:
     flights = [(a, b) for a, b in zip(stops[:-1], stops[1:]) if b > a]
     res["flight_risers"] = [b - a for a, b in flights]
     res["flight_rises"] = [float(zs[b] - zs[a]) for a, b in flights]
-    goings, widths, heads = {}, [], []
+    goings, widths = {}, []
     hpts, hidx = [], []
     for a, b in flights:
         tix = [i for i in range(a, b + 1) if seq[i]["kind"] == "tread"]
@@ -973,11 +1331,12 @@ def measure_stair(nav, eids, cfg) -> dict:
     if widths:
         P = np.array([[c[0], c[1], z] for _, _, c, _, z in widths])
         D = np.array([[up[0], up[1], 0.0] for _, _, _, up, _ in widths])
+        scene = getattr(nav, "scene_b", nav.scene)    # built elements only: terrain over a tread is cut away
         for hh in (0.5, 1.5):
             Q = P.copy()
             Q[:, 2] += hh
-            f = np.minimum(_first_dist(nav.scene, Q, D), 5.0)
-            b = np.minimum(_first_dist(nav.scene, Q, -D), 5.0)
+            f = np.minimum(_first_dist(scene, Q, D), 5.0)
+            b = np.minimum(_first_dist(scene, Q, -D), 5.0)
             for k, (_, ext, _, _, _) in enumerate(widths):
                 wmin = min(wmin, ext, f[k] + b[k])
     res["width"] = wmin
@@ -1012,8 +1371,7 @@ def _score_stair(res, cfg, width_need):
     rs = np.array([r for r, _ in res["steps"]])
     if len(rs) == 0:
         return 0.0, f"{'+'.join(res['ids'])[:40]}: no risers measured"
-    spread = float(rs.max() - rs.min()) if len(rs) else 0.0
-    f_irreg = 0.5 + 0.5 * ramp_score(spread, 0.01, 0.05)
+    spread = float(rs.max() - rs.min()) if len(rs) else 0.0   # reported, not judged: no rule states it
     f_flight = 1.0
     if cfg.get("risers_per_flight_max"):
         mx = max(res["flight_risers"] or [0])
@@ -1027,7 +1385,7 @@ def _score_stair(res, cfg, width_need):
     s_h = 1.0 if math.isinf(res["headroom"]) else ramp_score(res["headroom"], hneed, hneed - 0.25)
     # A stair that links no two floors (garden steps, steps down to the water) is still measured, but not
     # failed for it: whether the floors are linked is the 'Levels connected' check.
-    score = frac * f_irreg * f_flight * s_w * s_h
+    score = frac * f_flight * s_w * s_h
     gs = [g for _, g in res["steps"] if g is not None]
     mm = lambda lo, hi: f"{lo * 1000:.0f} mm" if round(lo * 1000) == round(hi * 1000) else f"{lo * 1000:.0f}-{hi * 1000:.0f} mm"
     limits = ", ".join(x for x in (f"riser at most {rmax * 1000:.0f} mm" if "riser_max" in cfg else "",
@@ -1038,8 +1396,6 @@ def _score_stair(res, cfg, width_need):
     problems = []
     if frac < 1.0:
         problems.append(f"{len(ok) - sum(ok)} step(s) outside the limits")
-    if f_irreg < 1.0:
-        problems.append(f"risers differ by {spread * 1000:.0f} mm")
     if f_flight < 1.0:
         problems.append("flight too long between landings")
     if s_w < 1.0:
@@ -1048,6 +1404,7 @@ def _score_stair(res, cfg, width_need):
         by = res.get("headroom_by")
         problems.append("too little headroom" + (f": {by} is {res['headroom']:.2f} m above a tread" if by else ""))
     det = (f"{'+'.join(res['ids'])[:40]}: {len(rs)} risers of {mm(rs.min(), rs.max())}"
+           + (f" (they differ by {spread * 1000:.0f} mm; reported, not judged)" if spread > 0.01 else "")
            + (f", goings {mm(min(gs), max(gs))}" if gs else "")
            + (f", 2R+G {mm(min(two_rg), max(two_rg))}" if two_rg and bl else "")
            + f"; {sum(ok)} of {len(ok)} steps within the limits" + (f" ({limits})" if limits else "")
@@ -1075,10 +1432,13 @@ def check_stairs(nav: NavGraph, w: dict) -> list:
         if nlev > 1:
             return [Check("Stairs", GROUP, 0.0, f"{nlev} levels but no stair elements", source=src)]
         return [_na("Stairs", src, "no stairs, one level")]
-    scores, parts = [], []
+    scores, parts, garden = [], [], []
     stair_spaces = [s for s in nav.sub.spaces.values() if s.type == "stair" and s.polygon is not None]
     for eids in groups:
         res = measure_stair(nav, eids, cfg)
+        if res.get("landscape"):
+            garden.append("+".join(eids)[:40])
+            continue
         need = float(cfg.get("width_min", 0.9))
         if cfg.get("width_min_staff") and "center" in res:
             c = res["center"]
@@ -1088,7 +1448,11 @@ def check_stairs(nav: NavGraph, w: dict) -> list:
         sc, det = _score_stair(res, cfg, need)
         scores.append(sc)
         parts.append(det)
-    det = f"{len(groups)} stairs measured step by step from their treads. " + " | ".join(parts)
+    note = (f" Not judged: {len(garden)} garden steps linking no floor of the building ({', '.join(garden[:6])})."
+            if garden else "")
+    if not scores:
+        return [_na("Stairs", src, "only garden steps, linking no floor of the building." + note)]
+    det = f"{len(scores)} stairs measured step by step from their treads. " + " | ".join(parts) + note
     return [Check("Stairs", GROUP, float(np.mean(scores)), det, value=float(np.mean(scores)), source=src)]
 
 
@@ -1157,9 +1521,253 @@ def check_ramps(nav: NavGraph, w: dict) -> list:
 
 
 # ------------------------------------------------------------------ guards
-def check_guards(nav: NavGraph, w: dict) -> list:
-    from scipy.ndimage import distance_transform_edt
+GUARD_NAME, GAP_NAME = "Guards at drops", "Guard openings (gaps)"
+_FEATURE_SKIP = ("woods", "orchard", "cliff", "rock_shelf")
 
+
+def _site_prisms(nav) -> list:
+    """Site features standing above the terrain grid (the stream boulder): (plan polygon + 0.05 m, top z, id).
+    The terrain grid does not carry them, so a drop search would fall through them to the ground beneath."""
+    from shapely.geometry import Polygon
+
+    out = []
+    for f in (getattr(nav.site, "features", None) or []):
+        if str(f.get("kind", "")) in _FEATURE_SKIP or f.get("top_z") is None or not f.get("polygon"):
+            continue
+        try:
+            poly, top = Polygon(f["polygon"]), float(f["top_z"])
+            c = poly.representative_point()
+            g = float(np.asarray(nav.site.ground_z(np.array([c.x]), np.array([c.y])), dtype=float).ravel()[0])
+        except Exception:
+            continue
+        if not np.isfinite(g) or top > g + 0.05:
+            out.append((poly.buffer(0.05, join_style=2), top, str(f.get("id", f.get("kind", "feature")))))
+    return out
+
+
+def _first_surface(nav, P):
+    """One ray straight down from each point P: (surface z, source, element). The first face that is not steep
+    is the surface; if it faces down on a closed solid the point is inside that solid (surface = P's own z).
+    source: 0 built, 1 terrain or site ground (when nothing is hit), 3 nothing at all."""
+    n = len(P)
+    s, src, sel = np.full(n, np.nan), np.full(n, 3), np.full(n, -1)
+    ray, dist, el, nz = _cast(nav.scene, P, np.tile([0.0, 0.0, -1.0], (n, 1)), multiple=True)
+    m = np.abs(nz) > 0.5
+    ray, dist, el, nz = ray[m], dist[m], el[m], nz[m]
+    if len(ray):
+        o = np.lexsort((dist, ray))
+        ray, dist, el, nz = ray[o], dist[o], el[o], nz[o]
+        f = np.r_[True, ray[1:] != ray[:-1]]
+        ray, dist, el, nz = ray[f], dist[f], el[f], nz[f]
+        inside = (nz < -0.5) & nav.wt_of(el)
+        s[ray] = np.where(inside, P[ray, 2], P[ray, 2] - dist)
+        src[ray] = np.where(el == TERRAIN, 1, 0)
+        sel[ray] = el
+    miss = ~np.isfinite(s)
+    if miss.any() and nav.site is not None:
+        try:
+            g = np.asarray(nav.site.ground_z(P[miss, 0], P[miss, 1]), dtype=float)
+            s[miss] = g
+            src[np.nonzero(miss)[0][np.isfinite(g)]] = 1
+        except Exception:
+            pass
+    return s, src, sel
+
+
+def _drops(nav, S, DX, K, prisms):
+    """Lowest surface within K cells out from each edge node S in direction DX: (drop, source, element, column xy).
+    Each probe column is read by one ray down from a step above the edge: a fixture, lid or tank top under the edge's
+    level is landed on; a column filled by a solid at the edge's level has no drop. source 2: a site feature."""
+    import shapely
+
+    n, step = len(S), nav.cfg["max_step"]
+    z0 = nav.z[S]
+    lowest, ksrc, kel = np.full(n, np.inf), np.full(n, 3), np.full(n, -1)
+    kxy = np.zeros((n, 2))
+    for k in range(1, K + 1):
+        cx, cy = nav.cell_xy(nav.ix[S] + k * DX[:, 0].astype(int), nav.iy[S] + k * DX[:, 1].astype(int))
+        s, src, el = _first_surface(nav, np.column_stack([cx, cy, z0 + step + 1e-3]))
+        for poly, top, _ in prisms:
+            hit = shapely.contains_xy(poly, cx, cy) & (~np.isfinite(s) | (s < top))
+            s[hit] = np.minimum(top, z0[hit])
+            src[hit] = 2
+        s = np.where(np.isfinite(s), s, -1e3)
+        b = s < lowest
+        lowest[b], ksrc[b], kel[b] = s[b], src[b], el[b]
+        kxy[b] = np.column_stack([cx, cy])[b]
+    return z0 - lowest, ksrc, kel, kxy
+
+
+def _safe_rows(nav, S, DX, K, hz, trigger):
+    """(len(S), len(hz)): a horizontal ray at that height over the edge is closed when every surface under it within
+    the probe is no more than `trigger` below the edge (a floor beyond a closed upstand: nothing to fall down)."""
+    m = len(S)
+    z0 = nav.z[S]
+    low = np.full((m, len(hz)), np.inf)
+    for k in range(1, K + 1):
+        cx, cy = nav.cell_xy(nav.ix[S] + k * DX[:, 0].astype(int), nav.iy[S] + k * DX[:, 1].astype(int))
+        P = np.column_stack([np.repeat(cx, len(hz)), np.repeat(cy, len(hz)), (z0[:, None] + hz[None, :]).ravel()])
+        s, _, _ = _first_surface(nav, P)
+        low = np.minimum(low, np.where(np.isfinite(s), s, -1e3).reshape(m, len(hz)))
+    return (z0[:, None] - low) <= trigger + 1e-6
+
+
+def _edge_chains(nav, S, DX):
+    """Edge cells in runs along one straight edge: same face and line, adjacent, within a step in height (a stair's
+    side is one run); stacked edges on the same line at other heights are other runs. Cells ascend along the edge."""
+    n = len(S)
+    if n == 0:
+        return []
+    dx, dy = DX[:, 0].astype(int), DX[:, 1].astype(int)
+    line = np.where(dx != 0, nav.ix[S], nav.iy[S])
+    pos = np.where(dx != 0, nav.iy[S], nav.ix[S])
+    z = nav.z[S]
+    step = nav.cfg["max_step"]
+    at = {}
+    for i in range(n):
+        at.setdefault((dx[i], dy[i], line[i], pos[i]), []).append(i)
+    cand = sorted((abs(z[i] - z[j]), i, j) for i in range(n) for j in at.get((dx[i], dy[i], line[i], pos[i] + 1), ())
+                  if abs(z[i] - z[j]) <= step + 1e-9)
+    nxt, prv = np.full(n, -1), np.full(n, -1)
+    for _, i, j in cand:                  # the closest heights link first
+        if nxt[i] < 0 and prv[j] < 0:
+            nxt[i], prv[j] = j, i
+    chains = []
+    for i in np.argsort(pos, kind="stable"):
+        if prv[i] >= 0:
+            continue
+        ch = [int(i)]
+        while nxt[ch[-1]] >= 0:
+            ch.append(int(nxt[ch[-1]]))
+        chains.append(ch)
+    return chains
+
+
+def _guard_eval(nav, B, hz, need_h, chains, flips, gaps, h, z0, H_thick=None, thick=None, zb=None):
+    """Height and openings per edge cell from the blocked samples B (n, lateral, height).
+
+    tall: the guard top (highest blocked sample) reaches need_h - 0.03 on >= 60 % of the cell, after dips in the top
+    narrower than about 0.2 m along the edge are closed (a grey closing: a slot between panels is an opening, left to
+    the gap test, while a sloped rail keeps its height). The closing runs on absolute heights and each sample reads
+    the result from the walking surface directly below it (zb, (n, lateral); default
+    the cell's own surface z0): along a stair, from the tread under that point of the guard.
+    gap: a sphere passes where the free elevation holds a disc wider than the limit (diameter read as 2 e - 0.0225 m
+    from the distance e to the nearest blocked sample); "fail" only when even the smallest opening the samples allow
+    (one sample spacing less towards the nearest blocked sample: 0.01 m along the edge, 0.025 m in height) is over
+    limit + 0.015 m, one cell more where the free area meets the end of the edge (a joint the grid cannot place);
+    "nv" in between."""
+    from scipy.ndimage import distance_transform_edt, grey_closing
+
+    n, nl, _ = B.shape
+    zb = np.repeat(np.asarray(z0, dtype=float)[:, None], nl, axis=1) if zb is None else zb
+    top = np.where(B.any(axis=2), hz[np.argmax(np.where(B, hz[None, None, :], -1), axis=2)], 0.0)
+    tall = np.zeros(n, dtype=bool)
+    rel = np.zeros((n, nl))                   # the guard top as read over the walking surface below each sample
+    gap_fail = np.zeros(n, dtype=bool)
+    gap_nv = np.zeros(n, dtype=bool)
+    lim = np.array([next((g for a, g in gaps if hh <= a + 1e-9), gaps[-1][1]) for hh in hz])
+    dl = h / nl
+    win = 2 * int(round(0.10 / dl)) + 1
+    end_px = int(round(0.10 / dl))
+    for ch in chains:
+        tops = np.concatenate([(top[i][::-1] if flips[i] else top[i]) + z0[i] for i in ch])
+        tops_f = grey_closing(tops, size=win, mode="nearest")
+        for c, i in enumerate(ch):
+            seg = tops_f[c * nl:(c + 1) * nl] - (zb[i][::-1] if flips[i] else zb[i])
+            rel[i] = seg
+            tall[i] = (seg >= need_h[i] - 0.03).mean() >= 0.6
+            if not tall[i] and H_thick and thick is not None and thick[i]:
+                tall[i] = (seg >= float(H_thick) - 0.03).mean() >= 0.6
+        img = []
+        for i in ch:
+            b = B[i].T.copy()
+            b[hz > need_h[i] + 1e-9] = True
+            img.append(b[:, ::-1] if flips[i] else b)
+        free = ~np.concatenate(img, axis=1)
+        if not free.any():
+            continue
+        e, (ir, ic) = distance_transform_edt(np.pad(free, 1, constant_values=False), sampling=(0.025, dl),
+                                             return_indices=True)
+        rr, cc = np.indices(e.shape)
+        # the sample spacing towards the nearest blocked sample: the true opening may be that much smaller
+        s = np.where(np.abs(rr - ir) * 0.025 > np.abs(cc - ic) * dl, 0.025, dl)[1:-1, 1:-1]
+        e = e[1:-1, 1:-1]
+        cols = np.arange(free.shape[1])
+        near_end = (cols < end_px) | (cols >= free.shape[1] - end_px)
+        fail = 2 * (e - s) > lim[:, None] + 0.015 + np.where(near_end, h, 0.0)[None, :] + 1e-9
+        nv = (2 * e - 0.0225 >= lim[:, None] - 1e-9) & ~fail
+        for c in np.unique(np.nonzero(fail.any(axis=0))[0] // nl):
+            gap_fail[ch[c]] = True
+        for c in np.unique(np.nonzero(nv.any(axis=0))[0] // nl):
+            gap_nv[ch[c]] = True
+    return tall, gap_fail, gap_nv & ~gap_fail, rel
+
+
+def _water_mask(nav, idx, land_xy, access_height):
+    """Edges of a way into the water, which the rules given do not address: an edge at the water (within water_reach
+    of it, no more than water_step above its normal level), or an edge of an open space or an outdoor surface (a
+    bathing stage, a swim landing) whose drop lands in the water, no more than `access_height` above its level."""
+    import shapely
+
+    out = np.zeros(len(idx), dtype=bool)
+    lab = nav.label[idx]
+    outdoor = (lab < 0) | np.isin(nav.space_types[np.where(lab >= 0, lab, -1)], list(OPEN_TYPES))
+    for poly, wdef in _water(nav.site):
+        lvl = wdef.get("normal_z")
+        if lvl is None:
+            continue
+        g = poly.buffer(nav.cfg["water_reach"])
+        out |= shapely.contains_xy(g, nav.x[idx], nav.y[idx]) & (nav.z[idx] <= float(lvl) + nav.cfg["water_step"])
+        out |= outdoor & shapely.contains_xy(poly, land_xy[:, 0], land_xy[:, 1]) \
+            & (nav.z[idx] <= float(lvl) + access_height)
+    return out
+
+
+def _el_name(nav, el) -> str:
+    if el == TERRAIN:
+        return "terrain"
+    if el < 0:
+        return "nothing"
+    return str(nav.scene.ids[int(el)])
+
+
+def _runs(chains, bad):
+    """Maximal runs of bad cells along each chain: (chain index, start, stop) with stop exclusive."""
+    out = []
+    for ci, ch in enumerate(chains):
+        f = np.array([bad[i] for i in ch], dtype=bool)
+        if not f.any():
+            continue
+        d = np.diff(np.r_[0, f.astype(int), 0])
+        for a, b in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]):
+            out.append((ci, int(a), int(b)))
+    return out
+
+
+def _classify_runs(chains, bad, unsure, h):
+    """(clear-fail runs as lists of cells, cells not verified) for a per-cell failure mask. Cells flagged unsure
+    are not verified; so is a run of 0.10 m or less at a corner or the end of an edge (a joint the grid cannot
+    place). Every other run fails."""
+    bad = np.asarray(bad, dtype=bool)
+    unsure = np.asarray(unsure, dtype=bool)
+    clear_runs, nv_cells = [], bad & unsure
+    for ci, a, b in _runs(chains, bad & ~unsure):
+        ch = chains[ci]
+        if (b - a) * h <= 0.10 + 1e-6 and (a == 0 or b == len(ch)):
+            nv_cells[ch[a:b]] = True
+        else:
+            clear_runs.append(list(ch[a:b]))
+    return clear_runs, nv_cells
+
+
+def check_guards(nav: NavGraph, w: dict) -> list:
+    """Every reachable edge that drops more than `trigger` within `probe` has a guard `height` tall without
+    openings a sphere of the gap limit passes through.
+
+    FAIL needs a clear failure: a run of edge longer than 0.10 m (or not at the end of an edge), dropping at least
+    0.10 m more than the trigger to a built surface (0.25 m to terrain or a site feature), not a way into the water
+    (see _water_mask; spec guards.water_access_height, default 3.5 m), guarded lower than required or with an
+    opening over limit + 0.015 m. Runs short of that are not verified."""
     cfg = _section(w, "guards")
     if not cfg:
         return []
@@ -1170,156 +1778,159 @@ def check_guards(nav: NavGraph, w: dict) -> list:
     H_stair = float(cfg.get("height_stair", H))
     H_thick, thick_min = cfg.get("height_thick"), cfg.get("thick_min")
     gaps = sorted([(float(a), float(b)) for a, b in (cfg.get("gaps") or [[99.0, 0.10]])])
-    considered = (nav.reach_raw | (nav.label >= 0)) & ~(nav.code == T["terrain"])
+    split = bool(cfg.get("split_gaps"))
+    # surfaces under the terrain (buried pipes, footings) are not walked on: the design does not show their cover
+    buried = nav.terr_over > step + 1e-6
+    considered = (nav.reach_raw | (nav.label >= 0)) & ~(nav.code == T["terrain"]) & ~buried
     nodes = np.nonzero(considered)[0]
     K = max(1, int(round(probe / h)))
-    sides = []   # (node, dx, dy)
+    prisms = _site_prisms(nav)
+    parts = []
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         j = nav.neighbour(dx, dy, nodes=nodes)
         miss = nodes[j < 0]
         if len(miss) == 0:
             continue
-        z0 = nav.z[miss]
-        lowest = np.full(len(miss), np.inf)
-        for k in range(1, K + 1):
-            jx, jy = nav.ix[miss] + k * dx, nav.iy[miss] + k * dy
-            inr = (jx >= 0) & (jx < nav.nx) & (jy >= 0) & (jy < nav.ny)
-            tcol = np.where(inr, jy * nav.nx + jx, -1)
-            if len(nav.f_key):   # highest floor or ground surface in that column, up to the edge's own level
-                i = np.searchsorted(nav.f_key, tcol * nav.KZ + (z0 + step - nav.zmin), side="right") - 1
-                ic = np.clip(i, 0, len(nav.f_key) - 1)
-                has = inr & (i >= 0) & (nav.f_col[ic] == tcol)
-                s = np.where(has, nav.f_z[ic], np.nan)
-            else:
-                has, s = np.zeros(len(miss), dtype=bool), np.full(len(miss), np.nan)
-            if (~has).any():
-                gx, gy = nav.cell_xy(jx[~has], jy[~has])
-                try:
-                    s[~has] = np.asarray(nav.site.ground_z(gx, gy), dtype=float)
-                except Exception:
-                    pass
-            s = np.where(np.isfinite(s), s, -1e3)
-            lowest = np.minimum(lowest, s)
-        drop = z0 - lowest
+        D2 = np.tile([float(dx), float(dy)], (len(miss), 1))
+        drop, dsrc, del_, dxy = _drops(nav, miss, D2, K, prisms)
         need = drop > trigger + 1e-6
-        for n, dr in zip(miss[need], drop[need]):
-            sides.append((int(n), dx, dy, float(dr)))
-    if not sides:
-        return [Check("Guards at drops", GROUP, 1.0, f"no reachable edge drops more than {trigger:.2f} m "
-                      f"within {probe:.2f} m", value=0.0, source=src)]
-    S = np.array([s[0] for s in sides])
-    DX = np.array([[s[1], s[2], 0.0] for s in sides], dtype=float)
+        if need.any():
+            parts.append((miss[need], D2[need], drop[need], dsrc[need], del_[need], dxy[need]))
+    if not parts:
+        return [Check(GUARD_NAME, GROUP, 1.0, f"no reachable edge drops more than {trigger:.2f} m within {probe:.2f} m",
+                      value=0.0, source=src, passed=True)]
+    S = np.concatenate([p[0] for p in parts])
+    DX = np.column_stack([np.concatenate([p[1] for p in parts]), np.zeros(len(S))])
+    drop = np.concatenate([p[2] for p in parts])
+    dsrc = np.concatenate([p[3] for p in parts])
+    del_ = np.concatenate([p[4] for p in parts])
+    dxy = np.concatenate([p[5] for p in parts])
     # rays start half a cell back inside the walkable area, so a guard face on the cell centre is still met
     base = np.column_stack([nav.x[S], nav.y[S], nav.z[S]]) - DX * (h / 2)
     maxd = (K + 1.5) * h
     # an edge closed by a wall (taller than a person can see over) is not an open side
     hi = base.copy()
     hi[:, 2] += nav.cfg["body_height"] - 0.15
-    enclosed = np.isfinite(_first_dist(nav.scene, hi, DX, maxd))
-    keep = ~enclosed
-    S, DX, base = S[keep], DX[keep], base[keep]
-    sides = [s for s, k in zip(sides, keep) if k]
-    if not len(S):
-        return [Check("Guards at drops", GROUP, 1.0, f"every edge dropping more than {trigger:.2f} m is closed by walls",
-                      value=0.0, source=src)]
+    keep = ~np.isfinite(_first_dist(nav.scene, hi, DX, maxd))
+    S, DX, base, drop, dsrc, del_, dxy = S[keep], DX[keep], base[keep], drop[keep], dsrc[keep], del_[keep], dxy[keep]
+    n = len(S)
+    if not n:
+        return [Check(GUARD_NAME, GROUP, 1.0, f"every edge dropping more than {trigger:.2f} m is closed by walls",
+                      value=0.0, source=src, passed=True)]
+    # stair guards are measured from the tread at the edge (the walking surface directly below the guard)
     need_h = np.where(nav.code[S] == T["stair"], H_stair, H)
-    hs = np.arange(0.05, need_h.max() + 1e-9, 0.025)
-    offs = np.linspace(-h / 2 + 0.01, h / 2 - 0.01, 5)
-    perp = np.column_stack([-DX[:, 1], DX[:, 0], np.zeros(len(S))])
-    n, nh, no = len(S), len(hs), len(offs)
-    O = np.repeat(base, nh * no, axis=0)
-    O[:, :2] += (np.tile(np.repeat(offs, 1), n * nh)[:, None] * np.repeat(perp, nh * no, axis=0)[:, :2])
-    O[:, 2] += np.tile(np.repeat(hs, no), n)
-    D = np.repeat(DX, nh * no, axis=0)
-    blocked = np.isfinite(_first_dist(nav.scene, O, D, maxd)).reshape(n, nh, no)
-    # height: the row just under the required height is closed on most of the side
-    top_row = np.array([np.searchsorted(hs, H_i - 0.03) for H_i in need_h]).clip(0, nh - 1)
-    tall = blocked[np.arange(n), top_row].mean(axis=1) >= 0.6
+    # the guard's elevation, finely: 10 rays across each cell, every 0.025 m up to 0.30 m over the required height
+    nl = 10
+    lat = (np.arange(nl) + 0.5) / nl * h - h / 2
+    hz = np.arange(0.05, need_h.max() + 0.301, 0.025)
+    nzr = len(hz)
+    perp = np.column_stack([-DX[:, 1], DX[:, 0], np.zeros(n)])
+    O = np.repeat(base, nl * nzr, axis=0)
+    O[:, :2] += np.tile(np.repeat(lat, nzr), n)[:, None] * np.repeat(perp, nl * nzr, axis=0)[:, :2]
+    O[:, 2] += np.tile(hz, n * nl)
+    B = np.isfinite(_first_dist(nav.scene, O, np.repeat(DX, nl * nzr, axis=0), maxd)).reshape(n, nl, nzr)
+    # the walking surface directly below each lateral sample (a stair cell can straddle a nosing)
+    Pz = np.repeat(np.column_stack([nav.x[S], nav.y[S], nav.z[S] + step + 0.01]), nl, axis=0)
+    Pz[:, :2] += np.tile(lat, n)[:, None] * np.repeat(perp, nl, axis=0)[:, :2]
+    zb = _first_surface(nav, Pz)[0].reshape(n, nl)
+    zb = np.where(np.isfinite(zb) & (np.abs(zb - nav.z[S][:, None]) <= step + 1e-6), zb, nav.z[S][:, None])
+    chains = _edge_chains(nav, S, DX)
+    flips = np.where(DX[:, 1] != 0, perp[:, 0], perp[:, 1]) <= 0   # samples ascending along the edge
+    thick = None
     if H_thick and thick_min:
-        cand = np.nonzero(~tall)[0]
-        tr = np.searchsorted(hs, float(H_thick) - 0.03).clip(0, nh - 1)
-        cand = cand[blocked[cand, tr].mean(axis=1) >= 0.6]
-        if len(cand):
-            P = base[cand].copy()
-            P[:, 2] += float(H_thick) - 0.15
-            ray, dist, _, _ = _cast(nav.scene, P, DX[cand], multiple=True)
-            for c_i, k in enumerate(cand):
-                d = np.sort(dist[ray == c_i])
-                if len(d) >= 2 and d[0] <= maxd and d[1] - d[0] >= float(thick_min) - 0.02:
-                    tall[k] = True
-    # gaps: a sphere passes where the free area of the guard's elevation holds a disc of its diameter
-    gap = np.zeros(n, dtype=bool)
-    order = sorted(range(n), key=lambda i: (sides[i][1], sides[i][2],
-                                            nav.ix[S[i]] if sides[i][1] else nav.iy[S[i]],
-                                            round(nav.z[S[i]] / 0.25),
-                                            nav.iy[S[i]] if sides[i][1] else nav.ix[S[i]]))
-    chains, cur = [], [order[0]]
-    for a, b in zip(order[:-1], order[1:]):
-        sa, sb = sides[a], sides[b]
-        same = sa[1:3] == sb[1:3] and (nav.ix[S[a]] == nav.ix[S[b]] if sa[1] else nav.iy[S[a]] == nav.iy[S[b]]) \
-            and abs(nav.z[S[a]] - nav.z[S[b]]) <= step \
-            and abs((nav.iy[S[b]] - nav.iy[S[a]]) if sa[1] else (nav.ix[S[b]] - nav.ix[S[a]])) == 1
-        if same:
-            cur.append(b)
-        else:
-            chains.append(cur)
-            cur = [b]
-    chains.append(cur)
-    dl = offs[1] - offs[0] if no > 1 else h
-    for ch in chains:
-        img = []
-        for i in ch:
-            b = blocked[i].copy()
-            b[hs > need_h[i] + 1e-9] = True
-            lat = perp[i, 0] if sides[i][2] else perp[i, 1]   # keep the samples in ascending order along the edge
-            img.append(b if (lat > 0) else b[:, ::-1])
-        free = ~np.concatenate(img, axis=1)
-        if not free.any():
-            continue
-        e = distance_transform_edt(np.pad(free, 1, constant_values=False), sampling=(0.025, dl))[1:-1, 1:-1]
-        lim = np.array([next((g for a, g in gaps if hh <= a + 1e-9), gaps[-1][1]) for hh in hs])
-        bad = e >= (lim[:, None] + 0.0225) / 2
-        if bad.any():
-            cols = np.nonzero(bad.any(axis=0))[0] // no
-            for c in np.unique(cols):
-                gap[ch[c]] = True
-    ok = tall & ~gap
+        P = base.copy()
+        P[:, 2] += float(H_thick) - 0.15
+        ray, dist, _, _ = _cast(nav.scene, P, DX, multiple=True)
+        thick = np.zeros(n, dtype=bool)
+        for i in range(n):
+            d = np.sort(dist[ray == i])
+            thick[i] = len(d) >= 2 and d[0] <= maxd and d[1] - d[0] >= float(thick_min) - 0.02
+    ev = lambda BB: _guard_eval(nav, BB, hz, need_h, chains, flips, gaps, h, nav.z[S], H_thick, thick, zb)
+    tall, gfail, gnv, top = ev(B)
+    bad = ~tall | gfail | gnv
+    if bad.any():   # a free ray over a floor that goes on at the edge's level is closed (nothing to fall down)
+        idx = np.nonzero(bad)[0]
+        B2 = B.copy()
+        B2[idx] |= _safe_rows(nav, S[idx], DX[idx], K, hz, trigger)[:, None, :]
+        tall, gfail, gnv, top = ev(B2)
+    # cells whose failure the grader cannot call: a drop just over the trigger, the water's edge
+    margin = drop - trigger
+    small = margin < np.where(dsrc == 0, 0.10, 0.25)
+    water = _water_mask(nav, S, dxy, float(cfg.get("water_access_height", 3.5)))
+    unsure = small | water
+
+    def where(i):
+        sp = nav.label[S[i]]
+        return nav.space_ids[sp] if sp >= 0 else f"z {nav.z[S[i]]:.2f}"
+
+    def run_text(run, why):
+        i = run[len(run) // 2]
+        xs, ys = nav.x[S[run]], nav.y[S[run]]
+        face = {(1, 0): "+x", (-1, 0): "-x", (0, 1): "+y", (0, -1): "-y"}[(int(DX[i, 0]), int(DX[i, 1]))]
+        P = np.tile(base[i], (3, 1))
+        P[:, 2] += np.array([0.3, 0.6, need_h[i] - 0.03])
+        r_, d_, e_, _ = _cast(nav.scene, P, np.tile(DX[i], (3, 1)))
+        met = sorted({_el_name(nav, e) for e, d in zip(e_, d_) if d <= maxd})
+        return (f"{len(run) * h:.1f} m {why} on the {face} side of {where(i)} ({_el_name(nav, nav.el[S[i]])}) at "
+                f"x {xs.min():.1f}-{xs.max():.1f} y {ys.min():.1f}-{ys.max():.1f} z {nav.z[S[i]]:.2f}: drop "
+                f"{drop[run].max():.2f} m to {_el_name(nav, del_[i]) if dsrc[i] != 2 else 'site feature'}, guard top "
+                f"{float(np.percentile(top[run], 40)):.2f} m (reached by 60 % of the run) of {need_h[i]:.2f} m needed"
+                + (f", met {', '.join(met[:4])}" if met else ", nothing met"))
+
+    def nv_text(nv_cells):
+        k = np.nonzero(nv_cells)[0]
+        if not len(k):
+            return ""
+        parts_ = []
+        for lab, m in (("drop within the tolerance of the trigger", small[k]), ("at the water", water[k]),
+                       ("short run at a corner or the end of an edge", ~small[k] & ~water[k])):
+            if m.any():
+                i = k[m][0]
+                parts_.append(f"{m.sum() * h:.1f} m {lab} (e.g. {where(i)} at {nav.x[S[i]]:.1f}, {nav.y[S[i]]:.1f})")
+        return "; ".join(parts_)
+
+    def verdict(name, bad_cells, base_det, why_fn, total):
+        runs, nv_cells = _classify_runs(chains, bad_cells, unsure, h)
+        nfail = int(sum(len(r) for r in runs))
+        score = 1.0 - nfail / max(total, 1)
+        det = base_det
+        if runs:
+            runs.sort(key=lambda r: (-len(r), -drop[r].max()))
+            det += f"; unguarded {nfail * h:.1f} m in {len(runs)} run(s), worst " + run_text(runs[0], why_fn(runs[0]))
+            if nv_cells.any():
+                det += "; also not verified: " + nv_text(nv_cells)
+            return Check(name, GROUP, score, det, value=nfail * h, source=src, passed=False)
+        if nv_cells.any():
+            return _nv(name, src, f"{nv_text(nv_cells)}; {base_det}", score=score, value=0.0)
+        return Check(name, GROUP, 1.0, det, value=0.0, source=src, passed=True)
+
     L = n * h
-    good = float(ok.sum()) * h
-    det = (f"{L:.1f} m of reachable edges drop more than {trigger:.2f} m within {probe:.2f} m; "
-           f"{good:.1f} m guarded to {H:.2f} m without gaps")
-    if (~ok).any():
-        bad_idx = np.nonzero(~ok)[0]
-        pts = []
-        for i in bad_idx[:: max(1, len(bad_idx) // 4)][:4]:
-            why = "too low or open" if not tall[i] else "gap"
-            sp = nav.label[S[i]]
-            where = nav.space_ids[sp] if sp >= 0 else f"z {nav.z[S[i]]:.1f}"
-            pts.append(f"({nav.x[S[i]]:.1f}, {nav.y[S[i]]:.1f}) {where} drop {sides[i][3]:.1f} m {why}")
-        det += f"; unguarded {(n - ok.sum()) * h:.1f} m, e.g. " + "; ".join(pts)
-    if not cfg.get("split_gaps"):
-        return [Check("Guards at drops", GROUP, good / L, det, value=(n - ok.sum()) * h, source=src)]
-    # Height and openings apart, when they come from different sources (spec guards.split_gaps; safety.py
-    # admits each on its own): the height rule alone, then the gap rule over the stretches tall enough.
-    good_h = float(tall.sum()) * h
+    lim_txt = ", ".join(f"{g:.2f} m up to {a:.2f} m" if a < 50 else f"{g:.2f} m above" for a, g in gaps)
+    if not split:
+        bad_cells = ~tall | gfail | gnv
+        det = (f"{L:.1f} m of reachable edges drop more than {trigger:.2f} m within {probe:.2f} m; "
+               f"{(~bad_cells).sum() * h:.1f} m guarded to {H:.2f} m without gaps ({lim_txt})")
+        why = lambda r: "too low or open" if (~tall[r]).any() else "with an opening over the limit"
+        # an opening within the tolerance band alone is not verified, never failed
+        bad_fail = ~tall | gfail
+        runs_det = verdict(GUARD_NAME, bad_fail, det, why, n)
+        if runs_det.passed is True and gnv.any():
+            return [_nv(GUARD_NAME, src, f"{gnv.sum() * h:.1f} m of guard has an opening within 0.015 m of the "
+                                         f"limit ({lim_txt}); {det}", score=1.0, value=0.0)]
+        return [runs_det]
+    # height and openings apart (spec guards.split_gaps; safety.py admits each on its own)
     det_h = (f"{L:.1f} m of reachable edges drop more than {trigger:.2f} m within {probe:.2f} m; "
-             f"{good_h:.1f} m guarded to {H:.2f} m")
-    if (~tall).any():
-        bad_idx = np.nonzero(~tall)[0]
-        pts = []
-        for i in bad_idx[:: max(1, len(bad_idx) // 4)][:4]:
-            sp = nav.label[S[i]]
-            where = nav.space_ids[sp] if sp >= 0 else f"z {nav.z[S[i]]:.1f}"
-            pts.append(f"({nav.x[S[i]]:.1f}, {nav.y[S[i]]:.1f}) {where} drop {sides[i][3]:.1f} m too low or open")
-        det_h += f"; unguarded {(n - tall.sum()) * h:.1f} m, e.g. " + "; ".join(pts)
-    out = [Check("Guards at drops", GROUP, good_h / L, det_h, value=(n - tall.sum()) * h, source=src)]
+             f"{tall.sum() * h:.1f} m guarded to {H:.2f} m")
+    out = [verdict(GUARD_NAME, ~tall, det_h, lambda r: "too low or open", n)]
     nt = int(tall.sum())
     if nt:
-        ng = int((tall & gap).sum())
-        lim = ", ".join(f"{g:.2f} m up to {a:.2f} m" if a < 50 else f"{g:.2f} m above" for a, g in gaps)
-        out.append(Check("Guard openings (gaps)", GROUP, 1.0 - ng / nt,
-                         f"{nt * h:.1f} m of guard tall enough; {ng * h:.1f} m lets a sphere through ({lim})",
-                         value=ng * h, source=src))
+        det_g = (f"{nt * h:.1f} m of guard tall enough; {(tall & gfail).sum() * h:.1f} m lets a sphere through "
+                 f"({lim_txt}, by more than 0.015 m)")
+        g = verdict(GAP_NAME, tall & gfail, det_g, lambda r: "with an opening over the limit + 0.015 m", nt)
+        if g.passed is True and (tall & gnv).any():
+            g = _nv(GAP_NAME, src, f"{(tall & gnv).sum() * h:.1f} m of guard has an opening within 0.015 m of the "
+                                   f"limit; {det_g}", score=1.0, value=0.0)
+        out.append(g)
     return out
 
 
@@ -1393,6 +2004,9 @@ def _endpoint(nav, item):
 
 
 def _route(nav: NavGraph, r: dict) -> Check:
+    """One route of the brief. A side that matches no space, or a space with no floor to walk on, is not judged;
+    nor is a pair reached only by the lenient body (stooping, sidling, a high step). With nothing judged (or, for
+    `each: false`, no target reached while some are not judged) the route is not verified."""
     name = f"Route: {r.get('name', 'route')}"
     src = r.get("source", "brief")
     sub = nav.sub
@@ -1404,6 +2018,9 @@ def _route(nav: NavGraph, r: dict) -> Check:
         good, bad = (dist_cfg if isinstance(dist_cfg, (list, tuple)) else (dist_cfg, 2 * float(dist_cfg)))
         return ramp_score(d, float(good), float(bad))
 
+    def lenient_ok(a, b, avoid, keep):
+        return bool(np.isfinite(nav.distances(a, avoid, keep=keep, lenient=True)[b]).any())
+
     if "between" in r:
         groups = [_endpoint(nav, g) for g in r["between"]]
         named = [(", ".join(n for n, _ in g) or f"no space matching {str(sel)[:50]}",
@@ -1411,20 +2028,27 @@ def _route(nav: NavGraph, r: dict) -> Check:
         ends_all = [x for _, x in named]
         ends_ids = set(select_spaces(sub, list(r["between"])))
         avoid = [s for s in select_spaces(sub, r.get("avoid")) if s not in ends_ids]
-        scores, parts = [], []
+        scores, parts, unjudged = [], [], []
         for i in range(len(named)):
             for j in range(i + 1, len(named)):
                 (na, a), (nb, b) = named[i], named[j]
+                if not groups[i] or not groups[j]:
+                    unjudged.append(f"{(na if not groups[i] else nb)[:60]}: nothing to route to")
+                    continue
                 if len(a) == 0 or len(b) == 0:
-                    scores.append(0.0)
-                    parts.append(f"{(na if len(a) == 0 else nb)[:60]}: nothing to walk to")
+                    unjudged.append(f"{(na if len(a) == 0 else nb)[:60]}: no floor to stand on at full height and width")
                     continue
                 d = nav.distances(a, avoid, keep=tuple(ends_all))[b].min()
+                if not np.isfinite(d) and lenient_ok(a, b, avoid, tuple(ends_all)):
+                    unjudged.append(f"{na[:30]} - {nb[:30]}: reached only stooping, sidling or by a high step")
+                    continue
                 scores.append(dscore(d) if np.isfinite(d) else 0.0)
                 parts.append(f"{na[:30]} - {nb[:30]}: " + (f"{d:.0f} m" if np.isfinite(d) else _why_not(nav, a, b)))
         det = "between " + " / ".join(n[:40] for n, _ in named) + ("; avoiding " + ", ".join(avoid) if avoid else "") \
-            + ": " + "; ".join(parts)
-        return Check(name, GROUP, float(np.mean(scores)) if scores else 0.0, det, source=src)
+            + ": " + "; ".join(parts) + ("; not judged: " + "; ".join(unjudged) if unjudged else "")
+        if not scores:
+            return _nv(name, src, det)
+        return Check(name, GROUP, float(np.mean(scores)), det, source=src)
 
     frm = _endpoint(nav, r.get("from", "access"))
     a = np.concatenate([x for _, x in frm]) if frm else np.zeros(0, int)
@@ -1432,23 +2056,32 @@ def _route(nav: NavGraph, r: dict) -> Check:
     to_ids = set(select_spaces(sub, r.get("to"))) | set(select_spaces(sub, r.get("from")))
     avoid = [s for s in select_spaces(sub, r.get("avoid")) if s not in to_ids]
     if len(a) == 0:
-        return Check(name, GROUP, 0.0, f"start not found ({r.get('from')})", source=src)
+        return _nv(name, src, f"start not found or with no floor ({str(r.get('from'))[:80]})")
     if not tos:
-        return Check(name, GROUP, 0.0, f"no target found ({r.get('to')})", source=src)
-    d_all = nav.distances(a, avoid, keep=tuple(x for _, x in tos))
-    res = []
+        return _nv(name, src, f"no space matching the target ({str(r.get('to'))[:80]})")
+    keep = tuple(x for _, x in tos)
+    d_all = nav.distances(a, avoid, keep=keep)
+    res, unjudged = [], []
     for tn, b in tos:
         d = float(d_all[b].min()) if len(b) else math.inf
-        res.append((tn, d, b))
+        if len(b) and not np.isfinite(d) and lenient_ok(a, b, avoid, keep):
+            unjudged.append(f"{tn}: reached only stooping, sidling or by a high step")
+        elif len(b) == 0 and tn != "the water":
+            unjudged.append(f"{tn}: no floor to stand on at full height and width")
+        else:
+            res.append((tn, d, b))
     parts = [f"{tn}: " + (f"{d:.0f} m" if np.isfinite(d) else
                           ("nothing walkable there" if len(b) == 0 else _why_not(nav, a, b))) for tn, d, b in res]
     sc = [dscore(d) if np.isfinite(d) else 0.0 for _, d, _ in res]
-    score = float(np.mean(sc)) if r.get("each", True) else float(max(sc))
     fr = ", ".join(n for n, _ in frm)
-    det = f"from {fr[:60]}" + (f" avoiding {', '.join(avoid)}" if avoid else "") + ": " + "; ".join(parts)
+    det = f"from {fr[:60]}" + (f" avoiding {', '.join(avoid)}" if avoid else "") + ": " + "; ".join(parts) \
+        + ("; not judged: " + "; ".join(unjudged) if unjudged else "")
     if dist_cfg:
         det += f" (full credit within {dist_cfg[0] if isinstance(dist_cfg, (list, tuple)) else dist_cfg} m)"
-    return Check(name, GROUP, score, det, source=src)
+    each = r.get("each", True)
+    if not sc or (not each and unjudged and max(sc) < 1.0):
+        return _nv(name, src, det)
+    return Check(name, GROUP, float(np.mean(sc)) if each else float(max(sc)), det, source=src)
 
 
 def _why_not(nav, a, b):
@@ -1464,40 +2097,160 @@ def check_routes(nav: NavGraph, w: dict) -> list:
             try:
                 out.append(_route(nav, r))
             except Exception as exc:
-                out.append(Check(f"Route: {r.get('name', 'route')}", GROUP, 0.0,
-                                 f"error: {type(exc).__name__}: {exc}", source=r.get("source", "brief")))
+                out.append(_nv(f"Route: {r.get('name', 'route')}", r.get("source", "brief"),
+                               f"check raised {type(exc).__name__}: {exc}"))
+    return out
+
+
+EGRESS_SKY = 1.5   # covered floor outside the rooms counts as outside within this walk of the open sky (eaves, porches)
+
+
+def _egress_sides(nav):
+    """(room, outside, outside_relaxed) node masks for the egress rule. The dwelling (room) is the covered floor of
+    the interior spaces other than a garage or a carport; a garage is neither inside nor outside (no way out through
+    it). Outside is floor joined on foot to the ground (terrain, site works) without entering a room or a doorway:
+    open floor, open spaces and carports, and covered floor outside the rooms within EGRESS_SKY of them (eaves, a
+    porch). outside_relaxed also takes covered floor outside the rooms farther in (a deep porch, or a strip between
+    a room's polygon and its wall that leads out elsewhere)."""
+    from scipy.sparse.csgraph import connected_components
+
+    lab = np.where(nav.label >= 0, nav.label, -1)
+    ty = nav.space_types[lab]
+    covered = (nav.ceil_code >= 0) & np.isfinite(nav.clear)
+    room = nav.interior & covered & ~np.isin(ty, ["garage", "carport"])
+    m = ~room & ~(nav.interior & (ty == "garage")) & ~nav.is_door
+
+    def grounded(mask):
+        _, comp = connected_components(nav.graph(mask), directed=False)
+        return mask & np.isin(comp, np.unique(comp[mask & nav.ground]))
+
+    relaxed = grounded(m)
+    sky = m & (~covered | np.isin(ty, list(OPEN_TYPES | {"carport"})))
+    near = m & np.isfinite(nav._dist(nav.graph(m), np.nonzero(sky)[0], EGRESS_SKY))
+    return room, grounded(near), relaxed
+
+
+def _egress_openings(nav, room, outside) -> list:
+    """Openings from the dwelling (`room` nodes) straight to the `outside` nodes (see `_egress_sides`): doorways
+    under a head, and gaps with no head (a full-height opening, a glazed sliding door taken as open, an open side).
+    Each is a dict: name, kind, width (jamb to jamb), head (clear height), node."""
+    from scipy.sparse.csgraph import connected_components
+
+    a, b = np.r_[nav.eu, nav.ev], np.r_[nav.ev, nav.eu]
+    out = []
+    did = nav.door_id
+    k = (did[a] >= 0) & (did[b] < 0)
+    to_room = set(did[a[k & room[b]]].tolist()) | set(did[(did >= 0) & room].tolist())
+    to_out = set(did[a[k & outside[b]]].tolist())
+    for d in nav.doors:
+        c = int(did[d["center"]])
+        if c in to_room and c in to_out:
+            names = [s for s in d["spaces"] if nav.sub.spaces[s].type not in OPEN_TYPES | {"carport"}] or d["spaces"]
+            out.append({"name": "/".join(names) + "/outside", "kind": "doorway", "width": d["width"],
+                        "head": d["head"], "node": d["center"]})
+    k = room[a] & outside[b] & ~nav.is_door[a]
+    if not k.any():
+        return out
+    a, b = a[k], b[k]
+    mm = np.zeros(nav.N, dtype=bool)
+    mm[a] = True
+    _, comp = connected_components(nav.graph(mm), directed=False)
+    ca = comp[a]
+    for c in np.unique(ca):
+        e = np.nonzero(ca == c)[0]
+        e = e[np.argsort(nav.x[a[e]] + nav.y[a[e]])][np.linspace(0, len(e) - 1, min(8, len(e))).astype(int)]
+        u, v = a[e], b[e]
+        # the narrowest chord on the way across (inside node, midway, outside node): the jambs, where there are any
+        P = np.vstack([np.column_stack([nav.x[u], nav.y[u], nav.z[u]]),
+                       np.column_stack([(nav.x[u] + nav.x[v]) / 2, (nav.y[u] + nav.y[v]) / 2,
+                                        np.maximum(nav.z[u], nav.z[v])]),
+                       np.column_stack([nav.x[v], nav.y[v], nav.z[v]])])
+        hd = np.tile(np.minimum(nav.clear[u], nav.clear[v]), 3)
+        hs = np.column_stack([np.full(len(P), 0.3), np.full(len(P), 1.0), np.clip(hd - 0.1, 0.3, 1.9)])
+        wch = nav.min_chord(P, hs, ndir=16, maxd=3.0).reshape(3, len(u)).min(axis=0)
+        j = int(np.argmax(np.minimum(wch, 3.0) + 0.001 * np.minimum(hd[:len(u)], 3.0)))
+        sp = nav.space_ids[nav.label[u[j]]]
+        out.append({"name": f"{sp}/outside (no head)", "kind": "opening", "width": float(wch[j]),
+                    "head": float(hd[j]), "node": int(u[j])})
     return out
 
 
 def check_egress(nav: NavGraph, w: dict) -> list:
+    """At least one door leads directly outside (to the ground, or to a surface joined to it on foot), at least
+    `width` clear wide and `height` high. Doorways under a head and headless openings under cover both count (see
+    `_egress_openings`); a doorway passes DOOR_TOL under the need. Not verified: no room polygons, no outside ground,
+    or the best headless opening within one grid step under the width (its jambs are sampled, not traced). The walk
+    from each bedroom to the ground outside is reported, not judged (Reach on foot judges it)."""
     cfg = _section(w, "egress")
     if not cfg:
         return []
+    name = "Egress"
     src = cfg.get("source", "regulations A")
     sub = nav.sub
-    hab_levels = {s.level for s in sub.spaces.values() if s.type in
-                  ("living", "dining", "kitchen", "bedroom", "study", "workroom", "family_room")}
-    # a door straight from an interior space to outside ground (terrain or site works), not to a balcony
-    ext = [d for d in nav.doors if d["to_ground"] and any(sub.spaces[s].level in hab_levels for s in d["interior"])]
     wn, hn = float(cfg["width"]), float(cfg["height"])
-    best, bd = 0.0, None
-    for d in ext:
-        s = min(ramp_score(d["width"], wn, wn - 0.10), ramp_score(d["head"], hn, hn - 0.15))
-        if s >= best:
-            best, bd = s, d
+    if not nav.interior.any():
+        return [_nv(name, src, "no interior room polygons to find a door out of")]
+    if not (nav.outdoor & nav.ground).any():
+        return [_nv(name, src, "no outside ground found around the building")]
+    room, outside, relaxed = _egress_sides(nav)
+    if not room.any():
+        return [_nv(name, src, "no covered floor in the rooms (no roof or floor drawn over them) to tell inside from "
+                    "outside")]
+    ops = _egress_openings(nav, room, outside)
+
+    def fit(o):
+        return min(o["width"] / wn, o["head"] / hn)
+
+    ok = [o for o in ops if o["width"] >= wn - DOOR_TOL and o["head"] >= hn - DOOR_TOL]
+    near = [o for o in ops if o["kind"] == "opening" and wn - nav.h <= o["width"] < wn - DOOR_TOL
+            and o["head"] >= hn - DOOR_TOL]
+    best = max(ok or near or ops, key=fit) if ops else None
+
+    def desc(o):
+        n = o["node"]
+        return (f"{o['name']} {o['width']:.2f} x {o['head']:.2f} m at ({nav.x[n]:.1f}, {nav.y[n]:.1f}, "
+                f"z {nav.z[n]:.2f})")
+
     beds = [s for s in nav.space_ids if sub.spaces[s].type == "bedroom"]
-    dout = nav.distances(np.nonzero(nav.nav & nav.ground)[0])
-    parts, n_ok = [], 0
-    for s in beds:
-        nodes = nav.space_nodes(s)
-        d = float(dout[nodes].min()) if len(nodes) else math.inf
-        n_ok += np.isfinite(d)
-        parts.append(f"{s} {d:.0f} m" if np.isfinite(d) else f"{s} no way out")
-    frac = n_ok / len(beds) if beds else 1.0
-    det = (f"{len(ext)} doors lead outside from habitable levels"
-           + (f"; best {_door_name(nav, bd)} {bd['width']:.2f} x {bd['head']:.2f} m (need {wn:.2f} x {hn:.2f})"
-              if bd else "") + ("; walk from each bedroom to the ground outside: " + ", ".join(parts) if parts else ""))
-    return [Check("Egress", GROUP, best * frac, det, source=src)]
+    parts = []
+    if beds:
+        dout = nav.distances(np.nonzero(nav.nav & nav.ground)[0])
+        for s in beds:
+            nodes = nav.space_nodes(s)
+            d = float(dout[nodes].min()) if len(nodes) else math.inf
+            parts.append(f"{s} {d:.0f} m" if np.isfinite(d) else f"{s} no way out")
+    tail = ("; walk from each bedroom to the ground outside (reported, not judged): " + ", ".join(parts)) if parts else ""
+    balc = [d for d in nav.doors if d["exterior"] and not d["to_ground"]]
+    det = (f"{len(ops)} doors or openings lead from rooms straight to the ground outside (need {wn:.2f} x {hn:.2f} m, "
+           f"{DOOR_TOL * 1000:.0f} mm tolerance)")
+    if ok:
+        return [Check(name, GROUP, 1.0, det + f"; best {desc(best)}" + tail, value=best["width"], source=src,
+                      passed=True)]
+    far = [o for o in _egress_openings(nav, room, relaxed) if o["width"] >= wn - DOOR_TOL and o["head"] >= hn - DOOR_TOL]
+    if far:
+        o = max(far, key=fit)
+        return [_nv(name, src, det + f"; {desc(o)} leads only onto covered floor outside the rooms, more than "
+                    f"{EGRESS_SKY:.1f} m from the open sky (a deep porch, or a strip inside the walls that leads out "
+                    f"elsewhere)" + tail, value=o["width"])]
+    if near:
+        return [_nv(name, src, det + f"; best {desc(best)}: a headless opening within one grid step "
+                    f"({nav.h:.2f} m) of the width, its jambs sampled, not traced" + tail, value=best["width"])]
+    if best is not None:
+        det += f"; best {desc(best)}"
+    else:
+        from scipy.sparse.csgraph import connected_components
+
+        garage = nav.interior & (nav.space_types[np.where(nav.label >= 0, nav.label, -1)] == "garage")
+        _, comp = connected_components(nav.graph(~garage, high_steps=True), directed=False)
+        if np.isin(comp[room], np.unique(comp[~garage & nav.ground])).any():
+            return [_nv(name, src, det + "; none identified, yet the floor of a room joins the ground on foot "
+                        "(the way out was not recognised as a door)" + tail)]
+        det += (f"; none found: no floor of any room joins the ground on foot (steps up to "
+                f"{_high_step(nav.cfg):.2f} m, garage excluded); {len(balc)} doorways lead to balconies or terraces "
+                f"with no way down, {sum(1 for d in nav.doors if d['interior'] and not d['exterior'])} doorways "
+                f"between rooms, {sum(1 for v in nav.leaves.values() if 'door' in v)} door leaves drawn")
+    return [Check(name, GROUP, 0.0 if best is None else ramp_score(fit(best), 1.0, 0.8), det + tail,
+                  value=best["width"] if best else 0.0, source=src, passed=False)]
 
 
 CHECKS = (("Reach on foot", check_reach), ("Door clear width", check_doors), ("Hallway width", check_hallways),
@@ -1510,15 +2263,14 @@ def run(sub, site, spec) -> list:
     try:
         nav = build_navgraph(sub, site, spec)
     except Exception as exc:
-        return [Check("Reach on foot: spaces reachable from the site access", GROUP, 0.0,
-                      f"navigation graph failed: {type(exc).__name__}: {exc}"[:300],
-                      source=(w.get("reach") or {}).get("source", "regulations B"))]
+        return [_nv(REACH_NAME, (w.get("reach") or {}).get("source", "regulations B"),
+                    f"the navigation graph raised {type(exc).__name__}: {exc}"[:300])]
     out = []
     for name, fn in CHECKS:
         try:
             out += fn(nav, w)
         except Exception as exc:
-            out.append(Check(name, GROUP, 0.0, f"error: {type(exc).__name__}: {exc}"[:300]))
+            out.append(_nv(name, "", f"check raised {type(exc).__name__}: {exc}"[:300]))
     if nav.notes and out:
         out[0].detail = (out[0].detail + " [notes: " + "; ".join(nav.notes[:4]) + "]")[:600]
     return out

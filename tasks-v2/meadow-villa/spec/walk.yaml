@@ -57,7 +57,7 @@ walk:
       # bedrooms"; B "They need their own way in and out". Every staff space, the kitchen, pantry, laundry and
       # garage must be reachable from the gate without entering the living or dining room or a family or guest bedroom.
       from: access
-      to: [{users: [staff]}, {types: [kitchen, pantry, laundry, garage]}]
+      to: [{users: [staff]}, {name: "staff|housekeep|maid|driver|chauffeur|cook|nanny"}, {types: [kitchen, pantry, laundry, garage]}]
       each: true
       avoid: [{types: [living, dining]}, {types: [bedroom, dressing], users: [family, guest]}]
     - name: driver's flat with its own entrance

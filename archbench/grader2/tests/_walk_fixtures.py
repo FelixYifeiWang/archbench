@@ -44,11 +44,14 @@ class House:
     """Elements, levels and rectangular spaces; written shifted north by `dy` (houses are drawn near y = 0)."""
 
     def __init__(self, dy=20.0, dx=0.0, dz=0.0):
-        self.els, self.levels, self.spaces = {}, [], []
+        self.els, self.levels, self.spaces, self.meta = {}, [], [], {}
         self.dx, self.dy, self.dz = dx, dy, dz
 
-    def add(self, eid, etype, *meshes):
+    def add(self, eid, etype, *meshes, **meta):
+        """An element; meta (name, openable, ...) goes into its design.json entry."""
         self.els[eid] = (etype, trimesh.util.concatenate(list(meshes)))
+        if meta:
+            self.meta[eid] = meta
 
     def level(self, lid, elev):
         self.levels.append({"id": lid, "name": lid, "elevation": elev, "floor_to_floor": 3.0})
@@ -70,7 +73,8 @@ class House:
         scene.export(out / "model.glb")
         design = {"levels": [dict(lv, elevation=lv["elevation"] + self.dz) for lv in self.levels],
                   "spaces": [{k: v for k, v in s.items() if k != "rect"} for s in self.spaces],
-                  "elements": [{"id": k, "type": t, "material": "concrete"} for k, (t, _) in self.els.items()]}
+                  "elements": [{"id": k, "type": t, "material": "concrete", **self.meta.get(k, {})}
+                               for k, (t, _) in self.els.items()]}
         (out / "design.json").write_text(json.dumps(design))
         for lv in self.levels:
             doc = ezdxf.new()
