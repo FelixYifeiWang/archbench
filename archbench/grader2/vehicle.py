@@ -14,18 +14,31 @@
    radius and gentler ones, forward only or forward and reverse with a penalty, a 2D geodesic heuristic,
    collision checked every 0.3 m along each arc. Searches have a time cap and report "search
    exhausted" (cap hit) apart from "no path" (every reachable state tried).
+4. Grader v5.0: a search that ends without a path is not a proof (the planner is not complete). A bay
+   fails only when a relaxation that can only be more permissive than the real car cannot reach it
+   either: a disc of the car's half-width, free to move sideways and turn on the spot, through cells
+   that keep a step <= 0.20 m, a slope <= 25% and a clear height >= 2.0 m, with the garage doors
+   the plans draw open (World.relaxed), or when the space cannot hold the cars at all (area, and
+   the car in the space's minimum rotated rectangle). Otherwise an unfound path is NOT_VERIFIED.
+   The cars are counted over all garage and carport spaces together.
 """
 from __future__ import annotations
 
 import heapq
 import math
+import re
 import time
+from types import SimpleNamespace
 
 import numpy as np
 
-from .model import Check, RayScene, clamp01
+from .model import OPEN_TYPES, Check, RayScene, clamp01
 
 GROUP = "vehicle"
+PARKING = "cars reach every parking space and leave"
+ARRIVAL = "drop-off at the entrance under cover, then on to the garage"
+NOT_PROOF = "the planner found no path, but its search is not a proof"
+STEP_TOL = 1e-3     # m: a step exactly at the limit passes (surface levels come from float32 ray hits)
 SURFACE_TYPES = {"slab", "site", "ramp", "foundation"}
 CUT_TYPES = {"slab", "site", "ramp"}        # may lie below the ground (dug out); a buried footing top may not
 # why a drive-grid cell is blocked (World.why), for the review comment
@@ -42,22 +55,35 @@ def _section(spec, key):
     return cfg if isinstance(cfg, dict) else {}
 
 
+def rear_axle_radius(turning_circle: float, wheelbase: float, width: float) -> float:
+    """Minimum turning radius of the rear-axle centre from the kerb-to-kerb turning circle.
+
+    The outer front wheel runs on the turning circle: (TC / 2)^2 = wheelbase^2 + (R + track / 2)^2. The
+    car's width stands in for the track (a little wider), which gives a slightly smaller R, never a larger
+    one: R = sqrt((TC / 2)^2 - wheelbase^2) - width / 2."""
+    rk = float(turning_circle) / 2
+    L = float(wheelbase)
+    if not rk > L > 0:
+        raise ValueError(f"turning circle {turning_circle} m too small for a {wheelbase} m wheelbase")
+    return math.sqrt(rk * rk - L * L) - float(width) / 2
+
+
 class Car:
     """The design car. The reference point is the centre of the rear axle.
 
-    Minimum radius of the rear-axle centre: R = kerb-to-kerb turning circle / 2 - width / 2. The exact
-    value is sqrt(R_kerb^2 - wheelbase^2) - track / 2, a little smaller (about 4.2 m instead of 5.05 m for
-    the meadow car with a 3.1 m wheelbase), so this approximation errs on the safe side. The body sweep is
-    checked separately with the full rectangle. The rear overhang is spec rear_overhang x length (0.22:
-    a saloon's rear axle sits about 1.1-1.2 m from the rear bumper)."""
+    Minimum radius of the rear-axle centre: rear_axle_radius() from the documents' turning circle and the
+    spec wheelbase (the documents do not give one: spec says 0.6 x length). The body sweep is checked
+    separately with the full rectangle. The rear overhang is spec rear_overhang x length (0.22: a saloon's
+    rear axle sits about 1.1-1.2 m from the rear bumper)."""
 
     def __init__(self, c: dict):
         self.length = float(c["length"])
         self.width = float(c["width"])
         self.turning_circle = float(c["turning_circle"])
         self.rear = float(c.get("rear_overhang", 0.22)) * self.length
-        self.margin = float(c.get("margin", 0.10))
-        self.R = self.turning_circle / 2 - self.width / 2
+        self.margin = float(c.get("margin", 0.0))
+        self.wheelbase = float(c.get("wheelbase") or 0.6 * self.length)
+        self.R = rear_axle_radius(self.turning_circle, self.wheelbase, self.width)
 
     def rect(self, margin=0.0):
         """Footprint in the car frame (x forward from the rear axle, y left): x0, y0, x1, y1."""
@@ -69,6 +95,87 @@ class Car:
         from shapely.geometry import box
 
         return affinity.translate(affinity.rotate(box(*self.rect(margin)), th, origin=(0, 0), use_radians=True), x, y)
+
+
+_LEAF_RE = re.compile(r"(?<![a-z])(door|gate)")   # "garage door", "FENCE-GATE-STEEL"; not "outdoor"
+LEAF_TYPES = ("site", "other", "wall", "glazing", "guard", "fixture")
+
+
+def open_for_cars(e) -> str:
+    """Why an element is a door or gate leaf, taken to be open for cars (as the walk module takes doors to be
+    open), or "". Typed `door`; or site works, other, walls, glazing, guards or fixtures whose id, name or
+    description says door or gate and that are thin (at most 0.30 m in plan), e.g. a steel gate across the
+    frontage drawn as site works (the city regulations allow a gate in front of the building line). A wall or
+    glass pane named after a door is a leaf only up to 6 m long: a longer one is a wall with a door in it."""
+    if e.type == "door":
+        return "door"
+    if e.type not in LEAF_TYPES or not len(e.mesh.faces):
+        return ""
+    meta = e.meta or {}
+    text = " ".join(str(v) for v in (e.id, meta.get("name", ""), meta.get("what", ""))).lower()
+    if not (_LEAF_RE.search(text) or meta.get("door")):
+        return ""
+    v = np.asarray(e.mesh.vertices)[:, :2]
+    if len(v) < 3:
+        return ""
+    c = v - v.mean(axis=0)
+    span = np.ptp(c @ np.linalg.eigh(c.T @ c)[1], axis=0)
+    if float(span.min()) > 0.30 or (e.type in ("wall", "glazing") and float(span.max()) > 6.0):
+        return ""
+    return "named " + ("gate" if "gate" in text else "door")
+
+
+def _rect_fits(p, q, a, b) -> bool:
+    """Whether a p x q rectangle fits in an a x b rectangle at any angle (Carver 1956)."""
+    p, q = max(p, q), min(p, q)
+    a, b = max(a, b), min(a, b)
+    tol = 1e-6
+    if p <= a + tol and q <= b + tol:
+        return True
+    if q > b + tol or p - q < tol:
+        return False
+    return ((a + b) / (p + q)) ** 2 + ((a - b) / (p - q)) ** 2 >= 2 - tol
+
+
+def _mrr_sides(poly):
+    c = np.asarray(poly.minimum_rotated_rectangle.exterior.coords)
+    if len(c) < 4:
+        return 0.0, 0.0
+    return float(np.linalg.norm(c[1] - c[0])), float(np.linalg.norm(c[2] - c[1]))
+
+
+def fit_bound(poly, car) -> int:
+    """At most how many cars a space can hold whatever the arrangement (necessary conditions only): none if
+    the car does not fit, at any angle, in the polygon's minimum rotated rectangle (which contains it);
+    otherwise area / (length x width), the cars being disjoint rectangles inside the polygon."""
+    if poly is None or poly.is_empty:
+        return 0
+    if not _rect_fits(car.length, car.width, *_mrr_sides(poly)):
+        return 0
+    return int(math.floor(poly.area / (car.length * car.width) + 1e-9))
+
+
+def _clean(poly):
+    """A space outline without zero-width slits or spikes (a column notch drawn as a slit across the space
+    otherwise counts as an edge the cars cannot cross)."""
+    if poly is None or poly.is_empty:
+        return poly
+    p = poly.buffer(0.02, join_style=2).buffer(-0.02, join_style=2)
+    return p if not p.is_empty and p.area >= 0.5 * poly.area else poly
+
+
+def _outward_wound(e):
+    """The element with its mesh's faces wound consistently outward. The ray tests tell a top from a bottom
+    by the face normal, and some models flip part of a slab's faces (the ground under it then reads as inside
+    the slab)."""
+    m = e.mesh
+    if m.is_winding_consistent and not (m.is_watertight and m.volume < 0):
+        return e
+    import trimesh
+
+    m = m.copy()
+    trimesh.repair.fix_normals(m, multibody=True)
+    return SimpleNamespace(id=e.id, type=e.type, mesh=m, meta=getattr(e, "meta", None))
 
 
 def _vec_contains(poly, X, Y):
@@ -137,17 +244,31 @@ class World:
         for c in self.corridors.values():
             corr |= _vec_contains(c[0], X, Y)
         self.corr = corr
+        self.street_cells = _vec_contains(self.street, X, Y) if self.street is not None else np.zeros_like(inside)
+
+        # ---- door and gate leaves are open for cars
+        self.open_leaves = {eid: why for eid, e in sub.elements.items() if (why := open_for_cars(e))}
+        named = sorted(eid for eid, why in self.open_leaves.items() if why != "door")
+        if named:
+            self.notes.append("taken open for cars: " + ", ".join(named[:6]) + (" ..." if len(named) > 6 else ""))
 
         # ---- surface: terrain, or the top of slabs and site works
         zt = np.asarray(site.ground_z(X, Y), dtype=float)
         if self.street is not None:
-            zt = np.where(np.isnan(zt) & _vec_contains(self.street, X, Y), float(site.street.get("crown_z", 0.0)), zt)
+            zt = np.where(np.isnan(zt) & self.street_cells, float(site.street.get("crown_z", 0.0)), zt)
         self.z = zt.copy()
         self.why = np.zeros(zt.shape, dtype=np.int8)
         self.built = np.zeros(zt.shape, dtype=bool)       # surface from the model, not the terrain
         self.near = np.zeros(zt.shape, dtype=bool)        # within 0.3 m of an element's plan box
+        # each reason a cell is blocked, kept apart for the relaxed model (World.relaxed)
+        self.m_inside = np.zeros(zt.shape, dtype=bool)
+        self.m_obstacle = np.zeros(zt.shape, dtype=bool)
+        self.m_low = np.zeros(zt.shape, dtype=bool)
+        self.head = np.full(zt.shape, np.inf)             # free height above the surface (rays up)
+        self.obst_h = np.full(zt.shape, np.inf)           # height of an obstacle's top above the ground
         self._rs = None
         blocked = ~inside | np.isnan(zt)
+        self.m_outside = blocked.copy()
         self.why[blocked] = WHY_OUTSIDE
         blocked |= self._element_obstacles(zt)
         site_blk = np.zeros_like(blocked)
@@ -155,6 +276,7 @@ class World:
         # ---- site obstacles
         for w in getattr(site, "water", []) or []:
             site_blk |= _vec_contains(_poly(w["polygon"]), X, Y)
+        self.m_water = site_blk.copy()
         for t in getattr(site, "trees", []) or []:
             rr = float(t.get("trunk_d", 0.5)) / 2 + float(cfg.get("tree_clearance", 0.3))
             site_blk |= (X - float(t["x"])) ** 2 + (Y - float(t["y"])) ** 2 <= rr * rr
@@ -166,6 +288,7 @@ class World:
             if nb.get("polygon"):
                 site_blk |= _vec_contains(_poly(nb["polygon"]), X, Y)
         self.why[site_blk & ~blocked] = WHY_SITE
+        self.m_site = site_blk
         blocked |= site_blk
 
         # ---- slope and steps of the surface; a deck or bridge more than the clear height above steep
@@ -188,6 +311,8 @@ class World:
         self.why[~blocked] = WHY_FREE
         self.occ = blocked
         self._cs = {}
+        self._relax = {}
+        self._plan_open = None
 
     @staticmethod
     def _outward(area, p):
@@ -210,7 +335,7 @@ class World:
         """Blocked cells from the model, and the surface z of slabs and site works (rays down then up)."""
         sub, r = self.sub, self.res
         blocked = np.zeros(zt.shape, dtype=bool)
-        els = [e for e in sub.elements.values() if e.type != "door" and len(e.mesh.faces)]
+        els = [e for e in sub.elements.values() if e.id not in self.open_leaves and len(e.mesh.faces)]
         if not els:
             return blocked
         near = np.zeros(zt.shape, dtype=bool)
@@ -229,7 +354,9 @@ class World:
             return blocked
         clear = float(self.cfg.get("clear_height", 2.2))
         try:
-            rs = RayScene(sub, with_terrain=False, exclude={"door"})
+            # the scene without the open leaves (RayScene excludes by type only), faces wound outward
+            rs = RayScene(SimpleNamespace(elements={e.id: _outward_wound(e) for e in els}, site=None),
+                          with_terrain=False)
             types = np.array([rs.types.get(i, "other") for i in range(len(rs.ids))] + ["none"])
             self._types = types
             # closed solids only: an upward face met from below means the point is inside one
@@ -249,10 +376,14 @@ class World:
             obstacle = hit & ~inside & ~surface
             zs = np.where(surface, hz, g)
             du, elu, nzu = _hits(rs, np.column_stack([o[:, :2], zs + 0.05]), np.array([0.0, 0.0, 1.0]))
-            low = du + 0.05 < clear
+            head = du + 0.05
+            low = head < clear
             # a column or wall standing on the slab: the ray down may meet the slab's top rather than the
             # element's coincident bottom face, but the ray up then leaves through the element's top
-            inside |= np.isfinite(du) & (nzu > 0.1) & wt[np.where(elu >= 0, elu, len(wt) - 1)]
+            up_in = np.isfinite(du) & (nzu > 0.1) & wt[np.where(elu >= 0, elu, len(wt) - 1)]
+            # the top of what blocks the cell above the ground (for the relaxed model: a low one can be mounted)
+            top_h = np.where(up_in, zs + 0.05 + du - g, np.where(obstacle, hz - g, np.inf))
+            inside |= up_in
             # a deck or fill higher than the first ray's start (1.5 m up): its top, where a car fits on it
             bad = np.nonzero(inside | obstacle | low)[0]
             if len(bad):
@@ -262,8 +393,15 @@ class World:
                 zs[k] = zb[ok]
                 inside[k] = obstacle[k] = low[k] = False
                 surface[k] = True
+                head[k] = np.inf            # a deck top with the clear height free above it
+                top_h[k] = np.inf
             self.built[jj, ii] = surface
             blocked[jj, ii] = inside | obstacle | low
+            self.m_inside[jj, ii] = inside
+            self.m_obstacle[jj, ii] = obstacle & ~inside
+            self.m_low[jj, ii] = low & ~inside & ~obstacle
+            self.head[jj, ii] = head
+            self.obst_h[jj, ii] = np.where(inside | obstacle, top_h, np.inf)
             self.why[jj[inside], ii[inside]] = WHY_INSIDE
             self.why[jj[obstacle], ii[obstacle]] = WHY_OBSTACLE
             self.why[jj[low & ~inside & ~obstacle], ii[low & ~inside & ~obstacle]] = WHY_LOW
@@ -279,6 +417,7 @@ class World:
                 m = (self.X >= bx0) & (self.X <= bx1) & (self.Y >= by0) & (self.Y <= by1)
                 low = bz0 < zt + clear
                 blocked |= m & low
+            self.m_obstacle |= blocked
         return blocked
 
     def _built_top(self, rs, types, wt, xy, g, clear):
@@ -306,19 +445,22 @@ class World:
                     out[n] = z          # keep going: the lowest valid top wins
         return out
 
-    def _steep(self, z):
-        """Cells on ground steeper than max_slope over a 2 m baseline, or beside a step higher than max_step.
+    def _steep(self, z, max_slope=None, max_step=None, step_span=0.0):
+        """Cells on ground steeper than max_slope over a 2 m baseline, or beside a step higher than max_step
+        (between neighbouring cells; with step_span > 0 also over any run up to that length, where a car can rise
+        at most one step plus max_slope times the run: a kerb sampled over two cells is still a kerb).
         The slope is measured on continuous ground only: a baseline that crosses a step uses its clean half
         (one-sided), so the 1 m beside a deck edge or a kerb is not taken for a slope."""
         r = self.res
         b = max(1, int(round(1.0 / r)))
-        lim = float(self.cfg.get("max_step", 0.15))
+        lim = float(self.cfg.get("max_step", 0.15) if max_step is None else max_step)
+        slope = float(self.cfg.get("max_slope", 0.15) if max_slope is None else max_slope)
 
         def grad(zz):
             """d z / d (axis 1) per cell, from clean baselines; zz is (rows, cols)."""
             n = zz.shape[1]
             d = np.diff(zz, axis=1)
-            stepped = ~(np.abs(d) <= lim)                    # a step or a gap (nan) between cells i and i+1
+            stepped = ~(np.abs(d) <= lim + STEP_TOL)                    # a step or a gap (nan) between cells i and i+1
             cs = np.concatenate([np.zeros((zz.shape[0], 1)), np.cumsum(stepped, axis=1)], axis=1)
 
             def clean(i0, i1):                               # no step on edges i0 .. i1-1 (i0 < i1)
@@ -339,14 +481,132 @@ class World:
 
         gx = grad(z)
         gy = grad(z.T).T
-        steep = np.hypot(gx, gy) > float(self.cfg.get("max_slope", 0.15))
-        dx = np.abs(np.diff(z, axis=1)) > lim
-        dy = np.abs(np.diff(z, axis=0)) > lim
+        steep = np.hypot(gx, gy) > slope
+        dx = np.abs(np.diff(z, axis=1)) > lim + STEP_TOL
+        dy = np.abs(np.diff(z, axis=0)) > lim + STEP_TOL
         steep[:, :-1] |= dx
         steep[:, 1:] |= dx
         steep[:-1, :] |= dy
         steep[1:, :] |= dy
+        for k in range(2, int(round(step_span / r)) + 1):     # over k cells: one step and the slope at most
+            thr = lim + slope * k * r + STEP_TOL
+            ex = np.abs(z[:, k:] - z[:, :-k]) > thr
+            ey = np.abs(z[k:, :] - z[:-k, :]) > thr
+            for o in range(k + 1):
+                steep[:, o:o + ex.shape[1]] |= ex
+                steep[o:o + ey.shape[0], :] |= ey
         return steep
+
+    # ---- the relaxed model: what no real car can do
+    def plan_openings(self):
+        """Cells of the doors the plans draw on a garage's or carport's outline (1.2 m across the wall). The 3D
+        walls are sometimes drawn solid across them; the relaxed model takes them open."""
+        if self._plan_open is not None:
+            return self._plan_open
+        from shapely.geometry import LineString
+
+        op = np.zeros(self.occ.shape, dtype=bool)
+        types = self.cfg.get("types") or ["garage", "carport"]
+        for sp in self.sub.spaces.values():
+            plan = self.sub.plans.get(sp.level)
+            if sp.type not in types or sp.polygon is None or plan is None:
+                continue
+            ring = sp.polygon.boundary
+            for pl in plan.doors:
+                pts = np.asarray([p[:2] for p in pl], dtype=float)
+                if len(pts) < 2 or LineString(pts).distance(ring) > 0.6:
+                    continue
+                d = np.linalg.norm(pts[:, None, :] - pts[None, :, :], axis=2)
+                i, j = np.unravel_index(int(np.argmax(d)), d.shape)
+                if d[i, j] < 0.3:
+                    continue
+                op |= self.rasterize(LineString([pts[i], pts[j]]).buffer(0.6, cap_style=2))
+        self._plan_open = op
+        return op
+
+    def relaxed(self, strict=False, plan_doors=True):
+        """Cells a relaxed car can reach from the access: a disc of the car's half-width (less half a cell's
+        diagonal for the grid), moving sideways and turning on the spot, its centre on ground that keeps the step, slope and
+        clear-height limits. Every pose of the real car holds such a disc inside its body and over its axles,
+        so a cell this model cannot reach, the car cannot reach either. Not strict: the limits are relaxed
+        past the grader's norms (relax_max_step 0.20 m, relax_max_slope 25%, relax_clear_height 2.0 m) and
+        the doors the plans draw on a garage are open; strict: the norms themselves (to say which one
+        decides)."""
+        key = (bool(strict), bool(plan_doors))
+        if key in self._relax:
+            return self._relax[key]
+        from scipy import ndimage
+
+        cfg = self.cfg
+        if strict:
+            step, slope = float(cfg.get("max_step", 0.15)), float(cfg.get("max_slope", 0.15))
+            clear = float(cfg.get("clear_height", 2.2))
+        else:
+            step, slope = float(cfg.get("relax_max_step", 0.20)), float(cfg.get("relax_max_slope", 0.25))
+            clear = float(cfg.get("relax_clear_height", 2.0))
+        op = self.plan_openings() if plan_doors else np.zeros(self.occ.shape, dtype=bool)
+        z = self.z
+        if op.any():
+            # an opened door takes the level of the nearest open floor or ground on either side, so a raised
+            # floor behind it still makes its step (the cells inside the wall hold the ground under it)
+            src = ~op & ~self.m_inside & ~self.m_obstacle & np.isfinite(self.z)
+            if src.any():
+                _, (jj, ii) = ndimage.distance_transform_edt(~src, return_indices=True)
+                z = np.where(op, self.z[jj, ii], self.z)
+        steep = self._steep(z, slope, step, step_span=float(cfg.get("relax_step_span", 0.5)))
+        # an obstacle whose top is no higher than the step (a plate, a kerb drawn as `other`) can be mounted
+        tall = (self.m_inside | self.m_obstacle) & ~(self.obst_h <= step + 1e-9)
+        solid = (tall | (self.m_low & (self.head < clear - 1e-9))) & ~op
+        # water under a slab, deck or bridge drawn over it is not in the way (the surface is the drive)
+        site_blk = self.m_site & ~(self.m_water & self.built)
+        ground = ((self.m_outside | site_blk | self._site_solids()) & ~op) | steep
+        dist = ndimage.distance_transform_edt(~solid) * self.res
+        passable = (~ground & (dist >= self.car.width / 2 - self.slack)) | self.corr
+        lab, _ = ndimage.label(passable, structure=np.ones((3, 3), dtype=bool))
+        ids = np.unique(lab[passable & (self.corr | self.street_cells)])
+        reach = np.isin(lab, ids[ids > 0])
+        self._relax[key] = reach
+        return reach
+
+    @property
+    def slack(self):
+        """How far a cell centre may lie from the true point it stands for (half a cell's diagonal)."""
+        return 0.71 * self.res
+
+    def _site_solids(self):
+        """Cells where the centre of a relaxed car cannot be because of the site's own solids, taken from their
+        exact outlines: within half the car's width of a tree trunk (site.json trunk_d), an obstacle feature or a
+        neighbour's land. (Water stays a point test: a car may straddle a narrow channel.)"""
+        hw = self.car.width / 2 - self.slack
+        out = np.zeros(self.occ.shape, dtype=bool)
+        for t in getattr(self.site, "trees", []) or []:
+            rr = float(t.get("trunk_d", 0.5)) / 2 + hw
+            out |= (self.X - float(t["x"])) ** 2 + (self.Y - float(t["y"])) ** 2 <= rr * rr
+        fk = set(self.cfg.get("obstacle_features") or ["cottage", "boulder", "woods"])
+        polys = [f["polygon"] for f in getattr(self.site, "features", []) or [] if f.get("kind") in fk and f.get("polygon")]
+        polys += [nb["polygon"] for nb in getattr(self.site, "neighbours", []) or [] if nb.get("polygon")]
+        for p in polys:
+            out |= self.rasterize(_poly(p).buffer(hw))
+        return out
+
+    def space_capacity(self, poly, reach):
+        """At most how many cars can park in a space given the relaxed reachable cells: each parked car holds
+        a stadium (its half-width disc swept along its length) inside the space, centred on reachable cells,
+        so k stadiums must fit in the space within half a width of the reachable centres. The cell counts
+        are taken generously (two cells of slack), so the bound never falls below the truth."""
+        from scipy import ndimage
+
+        car, r = self.car, self.res
+        core = poly.buffer(-(car.width / 2 - self.slack))
+        if core.is_empty:
+            return 0
+        centres = reach & self.rasterize(core)
+        if not centres.any():
+            return 0
+        near = ndimage.distance_transform_edt(~centres) * r <= car.width / 2 + 2 * r
+        area = float((near & self.rasterize(poly.buffer(r))).sum()) * r * r
+        stadium = (car.length - car.width) * car.width + math.pi * car.width ** 2 / 4
+        return int(math.floor(area / stadium + 1e-9))
 
     # ---- grids
     def cell(self, x, y):
@@ -669,11 +929,54 @@ class Planner:
 
 
 # ================================================================ scenario: accesses, bays, goals
-def _bays(world: World, cfg: dict):
-    """Car spaces: each garage or carport polygon split into its declared number of side-by-side bays."""
-    from shapely import affinity
-    from shapely.geometry import box
+def _declared_cars(sp):
+    """The number of cars a space declares (0 is a real answer: a drop-off porch), or None."""
+    v = (sp.meta or {}).get("cars")
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        return max(0, int(round(float(v))))
+    except (TypeError, ValueError):
+        return None
 
+
+def _drawn_solid(world: World, sid, poly):
+    """The closed convex solid (a massing box) that holds most of a space from 1 m above its floor to the clear
+    height, or None. Such a model does not hollow the garage out, so it says nothing about whether cars fit in
+    it. A slab or site work is not one: its top is a floor (a plinth the cars must climb)."""
+    sp = world.sub.spaces[sid]
+    try:
+        floor = float(world.sub.elevation(sp.level))
+    except Exception:
+        return None
+    z, top = floor + 1.0, floor + float(world.cfg.get("relax_clear_height", 2.0))
+    m = world.rasterize(poly)
+    if not m.any():
+        return None
+    P = np.column_stack([world.X[m], world.Y[m], np.full(int(m.sum()), z)])
+    for e in world.sub.elements.values():
+        if (e.id in world.open_leaves or e.type in SURFACE_TYPES or not len(e.mesh.faces)
+                or not e.mesh.is_watertight):
+            continue
+        (x0, y0, z0), (x1, y1, z1) = e.mesh.bounds
+        if not (z0 <= z and top <= z1) or x1 - x0 < 1.0 or y1 - y0 < 1.0:
+            continue
+        box = (P[:, 0] >= x0) & (P[:, 0] <= x1) & (P[:, 1] >= y0) & (P[:, 1] <= y1)
+        if box.mean() < 0.5 or not e.mesh.is_convex:
+            continue
+        n, v0 = e.mesh.face_normals, e.mesh.triangles[:, 0, :]
+        inside = (np.einsum("fk,pfk->pf", n, P[:, None, :] - v0[None]) <= 1e-6).all(axis=1)
+        if inside.mean() >= 0.5:
+            return e.id
+    return None
+
+
+def _spaces(world: World, cfg: dict):
+    """Garage and carport spaces with their bays, and the number of cars needed over all of them together.
+
+    Needed: spec cars (the brief's), or the sum the design declares if that is more. A space holds its declared
+    number of cars (0 for a drop-off porch); one without a declared number holds as many as fit, up to the
+    number needed. Bays are side by side with the brief's clearances, else standard stalls (the fallback)."""
     from .program import Item, pack
 
     car = world.car
@@ -681,36 +984,33 @@ def _bays(world: World, cfg: dict):
     # The code asks only that the car is kept on the lot; the generous clearances above are the brief's
     # (doors open, unloading). A standard stall (about 2.5 x 5.0 m for a 4.7 x 1.8 m car) is the fallback.
     tight = (float(cfg.get("min_gap", 0.7)), float(cfg.get("min_side", 0.35)), float(cfg.get("min_end", 0.3)))
-    out, notes = [], []
-    world.tight_bays = []
+    spaces = []
     for sid, sp in world.sub.spaces.items():
         if sp.type not in (cfg.get("types") or ["garage", "carport"]):
             continue
-        if sp.polygon is None:
-            notes.append(f"{sid} not drawn")
+        poly = _clean(sp.polygon)
+        spaces.append({"id": sid, "poly": poly, "declared": _declared_cars(sp), "bays": [], "tight": False,
+                       "bound": fit_bound(poly, car),
+                       "solid": _drawn_solid(world, sid, poly) if poly is not None else None})
+    need = max(int(cfg.get("cars", 1)), sum(s["declared"] or 0 for s in spaces))
+    for s in spaces:
+        s["want"] = s["declared"] if s["declared"] is not None else min(need, s["bound"])
+        if s["poly"] is None or s["want"] <= 0:
             continue
-        try:
-            n = int(round(float(sp.meta.get("cars") or cfg.get("cars", 1))))
-        except (TypeError, ValueError):
-            n = int(cfg.get("cars", 1))
-        n = max(1, n)
         placed = None
-        for k in range(n, 0, -1):
-            for gap, side, end in (full, tight):
-                got, pl = pack(sp.polygon, [Item("cars", k * car.width + (k - 1) * gap + 2 * side, car.length + end)])
+        for k in range(s["want"], 0, -1):
+            for clear in (full, tight):
+                gap, side, end = clear
+                got, pl = pack(s["poly"], [Item("cars", k * car.width + (k - 1) * gap + 2 * side, car.length + end)])
                 if got:
-                    placed = (k, pl[0])
+                    placed = (k, pl[0], clear)
                     break
             if placed:
                 break
         if placed is None:
-            out.append((sid, 0, sp.polygon))
-            notes.append(f"{sid}: no car fits")
             continue
-        k, row = placed
-        if (gap, side, end) == tight:
-            world.tight_bays.append(sid)
-            notes.append(f"{sid}: standard stalls only, no room to open the doors and unload (brief)")
+        k, row, (gap, side, end) = placed
+        s["tight"] = (gap, side, end) == tight
         c = np.asarray(row.exterior.coords)[:4]
         e1, e2 = c[1] - c[0], c[3] - c[0]
         row_w = k * car.width + (k - 1) * gap + 2 * side
@@ -718,11 +1018,25 @@ def _bays(world: World, cfg: dict):
         for b in range(k):
             p0, p1 = c[0] + wide * b / k, c[0] + wide * (b + 1) / k
             bay = _poly([p0, p1, p1 + other, p0 + other])
-            out.append((sid, b + 1, bay.buffer(0.3, join_style=2).intersection(sp.polygon)))
-        if k < n:
-            notes.append(f"{sid}: only {k}/{n} bays fit")
-            out += [(sid, -(b + 1), None) for b in range(k, n)]
-    return out, notes
+            s["bays"].append((b + 1, bay.buffer(0.3, join_style=2).intersection(s["poly"])))
+    world.tight_bays = [s["id"] for s in spaces if s["tight"]]
+    return spaces, need
+
+
+def _space_notes(spaces) -> list:
+    notes = []
+    for s in spaces:
+        if s["poly"] is None:
+            notes.append(f"{s['id']} not drawn")
+        elif s["want"] == 0 and s["declared"] == 0:
+            notes.append(f"{s['id']} declares no cars")
+        elif not s["bays"] and s["want"] > 0:
+            notes.append(f"{s['id']}: no car fits with standard stalls")
+        elif len(s["bays"]) < s["want"] and s["declared"] is not None:
+            notes.append(f"{s['id']}: only {len(s['bays'])}/{s['want']} standard stalls fit")
+        if s["tight"]:
+            notes.append(f"{s['id']}: standard stalls only, no room to open the doors and unload (brief)")
+    return notes
 
 
 def _starts_and_exit(world: World, a: dict):
@@ -759,12 +1073,41 @@ def _starts_and_exit(world: World, a: dict):
     return starts, G
 
 
-def _entrance_targets(world: World, cfg: dict):
-    """Points at the main entrance's exterior doors, or along its exterior edge."""
+_PORCH_RE = re.compile(r"porch|veranda|verandah|loggia|portico|canopy|drop|arrival|forecourt|court|covered|outdoor")
+
+
+def _outdoor(sp) -> bool:
+    """An outdoor space a door can open onto: a terrace (or other open type), a carport, or an `other` space
+    named like a porch."""
+    if sp.type in OPEN_TYPES or sp.type == "carport":
+        return True
+    return sp.type == "other" and bool(_PORCH_RE.search(str((sp.meta or {}).get("name", "")).lower()))
+
+
+def _edge_targets(sub, sp, ext):
+    """Points on an exterior edge: at the door marks on it, else every 0.5 m along it."""
     from shapely.geometry import LineString
-    from shapely.ops import unary_union
 
     from .model import sample_polylines
+
+    plan = sub.plans.get(sp.level)
+    doors = [LineString(pl) for pl in (plan.doors if plan else []) if len(pl) >= 2]
+    dpts = []
+    for d in doors:
+        if d.distance(ext) <= 0.6:
+            c = ext.interpolate(ext.project(d.centroid))
+            dpts.append((c.x, c.y))
+    if dpts:
+        return dpts, f"{len(dpts)} exterior door marks"
+    lines = [np.asarray(g.coords) for g in getattr(ext, "geoms", [ext]) if len(g.coords) >= 2]
+    return [tuple(v) for v in sample_polylines(lines, 0.5)], "exterior edge (no door drawn)"
+
+
+def _entrance_targets(world: World, cfg: dict):
+    """Points at the main entrance's exterior doors, or along its exterior edge. An entrance with no exterior
+    edge (it opens onto a porch, a terrace or a carport) takes the exterior edges of the outdoor spaces beside it.
+    Returns (points, how); no points: how says why (never empty)."""
+    from shapely.ops import unary_union
 
     sub = world.sub
     types = cfg.get("types") or ["entrance", "hall"]
@@ -773,25 +1116,26 @@ def _entrance_targets(world: World, cfg: dict):
         return np.zeros((0, 2)), "no entrance space drawn"
     pts, how = [], []
     for sp in ents:
-        others = [o.polygon for o in sub.spaces_of(level=sp.level) if o.id != sp.id and o.polygon is not None]
+        same = [o for o in sub.spaces_of(level=sp.level) if o.id != sp.id and o.polygon is not None]
         ring = sp.polygon.boundary
-        ext = ring.difference(unary_union(others).buffer(0.7)) if others else ring
-        if ext.is_empty:
+        ext = ring.difference(unary_union([o.polygon for o in same]).buffer(0.7)) if same else ring
+        if not ext.is_empty:
+            p, h = _edge_targets(sub, sp, ext)
+            pts += p
+            how.append(f"{sp.id}: {h}")
             continue
-        plan = sub.plans.get(sp.level)
-        doors = [LineString(pl) for pl in (plan.doors if plan else []) if len(pl) >= 2]
-        dpts = []
-        for d in doors:
-            if d.distance(ext) <= 0.6:
-                c = ext.interpolate(ext.project(d.centroid))
-                dpts.append((c.x, c.y))
-        if dpts:
-            pts += dpts
-            how.append(f"{sp.id}: {len(dpts)} exterior door marks")
-        else:
-            lines = [np.asarray(g.coords) for g in getattr(ext, "geoms", [ext]) if len(g.coords) >= 2]
-            pts += [tuple(v) for v in sample_polylines(lines, 0.5)]
-            how.append(f"{sp.id}: exterior edge (no door drawn)")
+        porches = [o for o in same if _outdoor(o) and o.polygon.distance(sp.polygon) <= 0.7]
+        got = []
+        for o in porches:
+            indoor = [q.polygon for q in same if q.id != o.id and not _outdoor(q)]
+            ext_o = o.polygon.boundary.difference(unary_union(indoor).buffer(0.7)) if indoor else o.polygon.boundary
+            if ext_o.is_empty:
+                continue
+            p, h = _edge_targets(sub, o, ext_o)
+            pts += p
+            got.append(f"{o.id} {o.type}")
+        how.append(f"{sp.id}: no exterior edge, opens onto " + ", ".join(got) if got else
+                   f"{sp.id}: no exterior edge and no porch, terrace or carport drawn beside it")
     return np.asarray(pts, dtype=float).reshape(-1, 2), "; ".join(how)
 
 
@@ -817,28 +1161,36 @@ def _stop_goal(world: World, targets, within, covered=True):
 
 
 # ================================================================ checks
+def _nv(name, detail, source, score=0.0, **kw):
+    """A NOT_VERIFIED check (never blocks, left out of the score); the detail starts with the reason."""
+    if not detail.startswith("not verified"):
+        detail = "not verified: " + detail
+    return Check(name, GROUP, score, detail, passed=None, outcome="NOT_VERIFIED", source=source, **kw)
+
+
 def run(sub, site, spec) -> list:
     cfg = _section(spec, "vehicle")
     if not cfg or not cfg.get("car"):
         return []
     t0 = time.time()
+    checks = [(check_parking, PARKING, cfg.get("source", "regulations B"), 2.0)]
+    if cfg.get("arrival"):
+        checks.append((check_arrival, ARRIVAL, (cfg.get("arrival") or {}).get("source", "brief"), 1.0))
     try:
         world = World(sub, site, cfg)
     except Exception as exc:
-        return [Check("cars reach every parking space and leave", GROUP, 0.0,
-                      f"could not build the drive grid: {type(exc).__name__}: {exc}"[:400], source="regulations B")]
+        why = f"check raised {type(exc).__name__} building the drive grid: {exc}"[:400]
+        return [_nv(name, why, src, weight=wt) for _, name, src, wt in checks]
     budget = float(cfg.get("time_budget_s", 100.0))
     state = {"t0": t0, "budget": budget, "routes": [], "searches_left": 0}
     out = []
-    for fn, name in ((check_parking, "cars reach every parking space and leave"),
-                     (check_arrival, "drop-off at the entrance under cover, then on to the garage")):
+    for fn, name, src, wt in checks:
         try:
             c = fn(world, cfg, state)
             if c is not None:
                 out.append(c)
         except Exception as exc:
-            out.append(Check(name, GROUP, 0.0, f"check failed to evaluate: {type(exc).__name__}: {exc}"[:400],
-                             source=cfg.get("source", "regulations B")))
+            out.append(_nv(name, f"check raised {type(exc).__name__}: {exc}"[:400], src, weight=wt))
     try:
         out.append(report_routes(world, cfg, state))
     except Exception as exc:
@@ -853,7 +1205,7 @@ def _cap(state, cfg, n_left):
 
 def _search(planner, starts, goal, cs, state, cfg, n_left):
     """One search; if it hits its time cap, one retry with a longer cap from a separate retry budget.
-    A search still exhausted after that proves nothing either way (see _inconclusive)."""
+    A search that ends without a path proves nothing by itself (the relaxed model decides)."""
     r = planner.search(starts, goal, cs, time_cap=_cap(state, cfg, n_left))
     if r["found"] or r["reason"] != "search exhausted":
         return r
@@ -868,8 +1220,9 @@ def _search(planner, starts, goal, cs, state, cfg, n_left):
 
 
 def _inconclusive(results, score):
-    """Severity for a vehicle check: a leg the search gave up on (time cap) is neither shown possible nor
-    impossible, so a check that falls short only through such legs is 'inconclusive', not a code failure."""
+    """Legacy (grader v3 severity, still exercised by tests/test_review_v3.py): 'inconclusive' when a check falls
+    short only through legs the search gave up on. The v5.0 checks no longer use it: they set outcome
+    NOT_VERIFIED whenever the relaxed model does not prove the failure, whatever the search's reason."""
     if score >= 0.999:
         return ""
     proven = any(not r["found"] and r.get("reason") not in ("search exhausted", "not tried") for r in results)
@@ -915,9 +1268,10 @@ def _why_not(world: World, bay, starts) -> str:
             outer = float(np.nanmedian(world.z[beyond]))
             dz = inner - outer
             lim = float(world.cfg.get("max_step", 0.15))
+            relax = float(world.cfg.get("relax_max_step", 0.20))
             if abs(dz) > lim:
                 return (f"its floor is {abs(dz):.2f} m {'above' if dz > 0 else 'below'} the ground around it, "
-                        f"more than a car can mount ({lim:.2f} m), and no ramp is drawn")
+                        f"more than a car can mount ({lim:.2f} m; {relax:.2f} m relaxed), and no ramp is drawn")
     return f"cut off by {WHY_TEXT[top]}"
 
 
@@ -957,7 +1311,7 @@ def _back_out(planner, r_in, r_out, starts, exit_goal, cs, state, cfg, n_left):
         cache[key] = _search(planner, starts, exit_goal, cs, state, cfg, n_left)
     r_back = cache[key]
     if not r_back["found"]:
-        # a search that ran out of time proves nothing either way (see _inconclusive)
+        # a search that ran out of time proves nothing either way
         if r_back["reason"] == "search exhausted":
             return dict(r_out, reason="search exhausted")
         return dict(r_out, reason="no path: no room to turn round and drive out forwards, even backing out the way it came in")
@@ -965,74 +1319,137 @@ def _back_out(planner, r_in, r_out, starts, exit_goal, cs, state, cfg, n_left):
                 via="back along its way in")
 
 
+def _route_bay(world, planner, a, starts, exit_goal, sid, bay, cs, state, cfg, n_left):
+    """Hybrid A* into one bay from access a and back out to the exit. Returns (r_in, r_out, note)."""
+    reverse = planner.reverse
+    goal = world.goal_in_polygon(bay)
+    r_in = _search(planner, starts, goal, cs, state, cfg, n_left)
+    why = _why_not(world, bay, starts) if r_in["reason"].startswith("no path") else ""
+    moved = ""
+    space = world.sub.spaces.get(sid)
+    if r_in["reason"].startswith("no path") and space is not None and space.polygon is not None:
+        # The grader's bay grid need not match the design's columns: the car may park straight near its
+        # bay instead, shifted up to half a bay either way (each bay is still tried on its own, as above).
+        slot = _slot_goal(world, bay, _clean(space.polygon))
+        if slot is not None and slot.any():
+            r2 = _search(planner, starts, slot, cs, state, cfg, n_left)
+            if r2["found"]:
+                r_in, moved = r2, " (parked off the bay grid)"
+        if not r_in["found"] and not why:
+            anywhere = _search(planner, starts, world.goal_in_polygon(_clean(space.polygon)), cs, state, cfg, n_left)
+            if anywhere["found"]:
+                r_in = dict(r_in, reason="no path")
+                why = f"a car gets into {sid} but cannot turn into this bay"
+    r_out = {"found": False, "reason": "not tried"}
+    if r_in["found"]:
+        r_out = _search(planner, [r_in["final"]], exit_goal, cs, state, cfg, n_left)
+        if not r_out["found"] and reverse:
+            r_out = _back_out(planner, r_in, r_out, starts, exit_goal, cs, state, cfg, n_left)
+        state["routes"].append((r_in, r_out))
+    note = moved + (f" ({why})" if why and not r_in["found"] else "")
+    return r_in, r_out, note
+
+
+def _relaxed_reason(world, s, cap):
+    """Which relaxation lets a relaxed car reach the cars of space s that the planner did not: the garage doors
+    the plans draw, the margin past the grader's norms, or neither (the search is simply not a proof)."""
+    if world.space_capacity(s["poly"], world.relaxed(plan_doors=False)) < cap:
+        return "a relaxed car gets in only through the doors the plans draw where the 3D walls are solid"
+    cfg = world.cfg
+    if world.space_capacity(s["poly"], world.relaxed(strict=True)) < cap:
+        return (f"reached only past the grader's norms (a step over {float(cfg.get('max_step', 0.15)):.2f} m, a slope "
+                f"over {100 * float(cfg.get('max_slope', 0.15)):.0f}% or less than {float(cfg.get('clear_height', 2.2)):.1f} m"
+                f" clear height), within {float(cfg.get('relax_max_step', 0.20)):.2f} m, "
+                f"{100 * float(cfg.get('relax_max_slope', 0.25)):.0f}% and {float(cfg.get('relax_clear_height', 2.0)):.1f} m")
+    return "a relaxed car reaches it"
+
+
 def check_parking(world: World, cfg, state):
-    bays, notes = _bays(world, cfg)
+    src = cfg.get("source", "regulations B")
+    car = world.car
+    spaces, need = _spaces(world, cfg)
+    state["spaces"] = spaces
+    notes = _space_notes(spaces)
+    tail = ("; " + "; ".join(notes) if notes else "") + ("; " + "; ".join(world.notes) if world.notes else "")
+    if not any(s["poly"] is not None for s in spaces):
+        return _nv(PARKING, "no garage or carport drawn" + tail, src, weight=2.0)
+    if not world.access:
+        return _nv(PARKING, "no drive access in the site", src, weight=2.0)
     reverse = bool(cfg.get("reverse", False))
     planner = Planner(world, reverse, cfg)
-    if not bays:
-        return Check("cars reach every parking space and leave", GROUP, 0.0,
-                     "no garage or carport drawn" + ("; " + "; ".join(notes) if notes else ""),
-                     source=cfg.get("source", "regulations B"))
-    if not world.access:
-        return Check("cars reach every parking space and leave", GROUP, 0.0, "no drive access in the site",
-                     source=cfg.get("source", "regulations B"))
     others_parked = bool(cfg.get("others_parked", False))
-    real = [b for b in bays if b[2] is not None and b[1] > 0]
-    pairs = [(a, b) for a in world.access for b in bays]
-    scores, lines, legs = [], [], []
-    n_left = 2 * len(pairs)
-    for a, (sid, bay_no, bay) in pairs:
-        label = f"{a['id']}->{sid}" + (f" bay {bay_no}" if bay_no > 0 else "")
-        if bay is None or bay_no <= 0:
-            scores.append(0.0)
-            legs.append({"found": False, "reason": "no room"})
-            lines.append(f"{label}: no room for this car")
-            n_left -= 2
-            continue
-        extra = [world.car.polygon(*_bay_pose(world, b[2])) for b in real if b[2] is not bay] if others_parked else []
-        cs = world.cspace(extra)
+    real = [(s["id"], no, bay) for s in spaces for no, bay in s["bays"] if bay is not None and not bay.is_empty]
+    n_left = 2 * len(world.access) * max(1, len(real))
+    lines, ok, score = [], {}, {}
+    for a in world.access:
         starts, exit_goal = _starts_and_exit(world, a)
-        goal = world.goal_in_polygon(bay)
-        r_in = _search(planner, starts, goal, cs, state, cfg, n_left)
-        why = _why_not(world, bay, starts) if r_in["reason"].startswith("no path") else ""
-        moved = ""
-        space = world.sub.spaces.get(sid)
-        if r_in["reason"].startswith("no path") and space is not None and space.polygon is not None:
-            # The grader's bay grid need not match the design's columns: the car may park straight near its
-            # bay instead, shifted up to half a bay either way (each bay is still tried on its own, as above).
-            slot = _slot_goal(world, bay, space.polygon)
-            if slot is not None and slot.any():
-                r2 = _search(planner, starts, slot, cs, state, cfg, n_left)
-                if r2["found"]:
-                    r_in, moved = r2, " (parked off the bay grid)"
-            if not r_in["found"] and not why:
-                anywhere = _search(planner, starts, world.goal_in_polygon(space.polygon), cs, state, cfg, n_left)
-                if anywhere["found"]:
-                    r_in = dict(r_in, reason="no path")
-                    why = f"a car gets into {sid} but cannot turn into this bay"
-        n_left -= 1
-        r_out = {"found": False, "reason": "not tried"}
-        if r_in["found"]:
-            r_out = _search(planner, [r_in["final"]], exit_goal, cs, state, cfg, n_left)
-            if not r_out["found"] and reverse:
-                r_out = _back_out(planner, r_in, r_out, starts, exit_goal, cs, state, cfg, n_left)
-            state["routes"].append((r_in, r_out))
-        legs += [r_in, r_out]
-        n_left -= 1
-        scores.append(0.5 * r_in["found"] + 0.5 * r_out["found"])
-        why = "" if r_in["found"] else why
-        lines.append(f"{label}: in {_fmt_res(r_in)}{moved}" + (f" ({why})" if why else "") + f"; out {_fmt_res(r_out)}")
-    car = world.car
-    detail = (f"car {car.length}x{car.width} m, turning circle {car.turning_circle} m (rear axle R {car.R:.2f} m), "
-              f"{'reversing allowed' if reverse else 'forward only'}"
-              + ("; others parked" if others_parked else "") + ": " + "; ".join(lines)
-              + ("; " + "; ".join(notes) if notes else "") + ("; " + "; ".join(world.notes) if world.notes else ""))
+        for sid, bay_no, bay in real:
+            extra = [car.polygon(*_bay_pose(world, b)) for _, _, b in real if b is not bay] if others_parked else []
+            cs = world.cspace(extra)
+            r_in, r_out, note = _route_bay(world, planner, a, starts, exit_goal, sid, bay, cs, state, cfg, n_left)
+            n_left -= 2
+            key = (sid, bay_no)
+            ok[key] = ok.get(key, True) and bool(r_in["found"] and r_out["found"])
+            score[key] = min(score.get(key, 1.0), 0.5 * r_in["found"] + 0.5 * r_out["found"])
+            lines.append(f"{a['id']}->{sid} bay {bay_no}: in {_fmt_res(r_in)}{note}; out {_fmt_res(r_out)}")
+
+    # how many cars each space can hold at most (proof), against the bays the planner confirmed
+    reach = world.relaxed()
+    proven, unproven = [], []
+    n_ok = possible = 0
+    for s in spaces:
+        n_s = sum(1 for (sid, _), v in ok.items() if sid == s["id"] and v)
+        n_ok += n_s
+        if s["poly"] is None:
+            possible += s["want"] if s["declared"] is not None else need
+            if s["want"] > 0:
+                unproven.append(f"{s['id']} is not drawn")
+            continue
+        if s.get("solid") and n_s < s["want"]:
+            possible += s["want"]
+            unproven.append(f"{s['id']} is drawn inside the closed solid {s['solid']}: the 3D model does not hollow it out")
+            continue
+        cap = min(s["want"], s["bound"], world.space_capacity(s["poly"], reach))
+        cap = max(cap, n_s)
+        possible += cap
+        if cap < s["want"]:
+            if s["bound"] < s["want"]:
+                a_, b_ = sorted(_mrr_sides(s["poly"]))
+                proven.append(f"{s['id']} ({a_:.2f} x {b_:.2f} m, {s['poly'].area:.1f} m2) holds at most {s['bound']} of "
+                              f"its {s['want']} cars at any angle")
+            else:
+                bay = s["bays"][0][1] if s["bays"] else s["poly"]
+                why = _why_not(world, bay, _starts_and_exit(world, world.access[0])[0]) or "blocked"
+                proven.append(f"{s['id']}: a relaxed car (no turning circle, step {float(cfg.get('relax_max_step', 0.20)):.2f}"
+                              f" m, slope {100 * float(cfg.get('relax_max_slope', 0.25)):.0f}%, clear height "
+                              f"{float(cfg.get('relax_clear_height', 2.0)):.1f} m) parks at most {cap} of its {s['want']} "
+                              f"cars: {why}")
+        if n_s < cap:
+            short = cap - n_s
+            if len(s["bays"]) < cap:
+                unproven.append(f"{s['id']}: {short} car(s) without a standard stall, but the space is large enough")
+            else:
+                unproven.append(f"{s['id']}: {short} bay(s) not reached; {_relaxed_reason(world, s, cap)}")
+
+    detail = (f"car {car.length}x{car.width} m, turning circle {car.turning_circle} m (rear axle R {car.R:.2f} m from the "
+              f"turning circle and an assumed {car.wheelbase:.2f} m wheelbase), "
+              f"{'reversing allowed' if reverse else 'forward only'}" + ("; others parked" if others_parked else "")
+              + ": " + "; ".join(lines) + tail)
     lens = [r["length"] for r, _ in state["routes"]]
-    ok = bool(scores) and min(scores) >= 0.999
-    sc = float(np.mean(scores)) * (0.9 if getattr(world, "tight_bays", None) else 1.0)
-    return Check("cars reach every parking space and leave", GROUP, sc, detail, passed=ok,
-                 value=float(np.mean(lens)) if lens else None, weight=2.0, source=cfg.get("source", "regulations B"),
-                 severity=_inconclusive(legs, sc))
+    best = sorted(score.values(), reverse=True)[:need]
+    sc = float(np.mean(best + [0.0] * (need - len(best)))) if need else 1.0
+    sc *= 0.9 if getattr(world, "tight_bays", None) else 1.0
+    value = float(np.mean(lens)) if lens else None
+    head = f"{need} car(s) needed over all garage and carport spaces, {n_ok} reached and driven out"
+    if n_ok >= need:
+        return Check(PARKING, GROUP, sc, head + "; " + detail, passed=True, value=value, weight=2.0, source=src)
+    if possible >= need:
+        return _nv(PARKING, f"{head}; {NOT_PROOF} ({'; '.join(unproven)}); " + detail, src, score=sc, value=value,
+                   weight=2.0)
+    if not proven:
+        proven.append(f"the garage and carport spaces drawn hold at most {possible} cars at any angle")
+    return Check(PARKING, GROUP, min(sc, 0.99), f"{head}, at most {possible} can be: " + "; ".join(proven)
+                 + "; " + detail, passed=False, value=value, weight=2.0, source=src)
 
 
 def _bay_pose(world: World, bay):
@@ -1046,15 +1463,34 @@ def _bay_pose(world: World, bay):
     return float(m[0] - a * math.cos(th)), float(m[1] - a * math.sin(th)), th
 
 
+def _relaxed_stop(world: World, targets, within, covered, reach):
+    """Whether a relaxed car (World.relaxed) can stop with its door within `within` of the entrance targets (and
+    the door point under cover): the middle of the car, a reachable centre, stands half a width and 0.3 m from
+    the door point (as in _stop_goal)."""
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+
+    r = world.res
+    d, _ = cKDTree(targets).query(np.column_stack([world.X.ravel(), world.Y.ravel()]), distance_upper_bound=within + r)
+    A = np.isfinite(d).reshape(world.X.shape)
+    if covered:
+        A &= world.covered(A)
+    if not A.any():
+        return False
+    dA = ndimage.distance_transform_edt(~A) * r
+    return bool((reach & (dA <= world.car.width / 2 + 0.3 + 2 * r)).any())
+
+
 def check_arrival(world: World, cfg, state):
     arr = cfg.get("arrival")
     if not arr:
         return None
-    name = "drop-off at the entrance under cover, then on to the garage"
     src = arr.get("source", "brief")
     targets, how = _entrance_targets(world, arr)
     if len(targets) == 0:
-        return Check(name, GROUP, 0.0, how, source=src)
+        return _nv(ARRIVAL, how or "no entrance to stop at", src)
+    if not world.access:
+        return _nv(ARRIVAL, "no drive access in the site", src)
     reverse = bool(arr.get("reverse", cfg.get("reverse", False)))
     planner = Planner(world, reverse, cfg)
     cs = world.cspace()
@@ -1064,24 +1500,45 @@ def check_arrival(world: World, cfg, state):
     stop = _search(planner, starts, _stop_goal(world, targets, within, covered=True), cs, state, cfg, 3)
     covered = True
     if not stop["found"] and stop["reason"] != "search exhausted":
-        stop = _search(planner, starts, _stop_goal(world, targets, within, covered=False), cs, state, cfg, 2)
-        covered = False
-    if not stop["found"]:
-        return Check(name, GROUP, 0.0, f"no stop within {within} m of the entrance ({how}): {stop['reason']}",
-                     source=src, severity=_inconclusive([stop], 0.0))
-    bays, _ = _bays(world, cfg)
+        r2 = _search(planner, starts, _stop_goal(world, targets, within, covered=False), cs, state, cfg, 2)
+        if r2["found"]:
+            stop, covered = r2, False
+    spaces = state.get("spaces")
+    if spaces is None:
+        spaces, _ = _spaces(world, cfg)
+    drawn = [s for s in spaces if s["poly"] is not None and s["want"] > 0]
     garage = np.zeros((world.K, world.ny, world.nx), dtype=bool)
-    for _, n, bay in bays:
-        if bay is not None and n > 0:
-            garage |= world.goal_in_polygon(bay)
-    on = _search(planner, [stop["final"]], garage, cs, state, cfg, 1) if garage.any() else \
-        {"found": False, "reason": "no parking space"}
-    score = (0.5 if covered else 0.25) + (0.5 if on["found"] else 0.0)
+    for s in drawn:
+        for _, bay in (s["bays"] or [(0, s["poly"])]):
+            if bay is not None and not bay.is_empty:
+                garage |= world.goal_in_polygon(bay)
+    on = {"found": False, "reason": "not tried"}
+    if stop["found"] and garage.any():
+        on = _search(planner, [stop["final"]], garage, cs, state, cfg, 1)
+    score = (0.5 if stop["found"] and covered else 0.25 if stop["found"] else 0.0) + (0.5 if on["found"] else 0.0)
     detail = (f"{'forward only' if not reverse else 'reversing allowed'}; stop within {within} m of the entrance"
-              f" ({how}): {_fmt_res(stop)}, {'under cover' if covered else 'NOT under cover'}; then to the garage: "
-              f"{_fmt_res(on)}")
-    legs = [on] if covered else [{"found": False, "reason": "not under cover"}, on]
-    return Check(name, GROUP, score, detail, source=src, severity=_inconclusive(legs, score))
+              f" ({how}): {_fmt_res(stop)}" + (f", {'under cover' if covered else 'NOT under cover'}" if stop["found"] else "")
+              + f"; then to the garage: {_fmt_res(on) if drawn else 'no garage or carport drawn'}")
+    if stop["found"] and covered and on["found"]:
+        return Check(ARRIVAL, GROUP, 1.0, detail, passed=True, source=src)
+    # what a relaxed car (no turning circle, relaxed limits) cannot do is proven; the rest is not verified
+    reach = world.relaxed()
+    proven = []
+    if not _relaxed_stop(world, targets, within, False, reach):
+        proven.append(f"no stop within {within} m of the entrance can be reached even by a relaxed car")
+    elif not _relaxed_stop(world, targets, within, True, reach):
+        proven.append(f"no covered stop within {within} m of the entrance can be reached even by a relaxed car")
+    parked = any(r_in.get("found") for r_in, _ in state["routes"])
+    if (drawn and not on["found"] and not parked and not any(s.get("solid") for s in drawn)
+            and max(world.space_capacity(s["poly"], reach) for s in drawn) == 0):
+        why = _why_not(world, drawn[0]["poly"], starts)
+        proven.append("the garage cannot be reached even by a relaxed car" + (f" ({why})" if why else ""))
+    if proven:
+        return Check(ARRIVAL, GROUP, min(score, 0.99), "; ".join(proven) + "; " + detail, passed=False, source=src)
+    if not drawn:
+        return _nv(ARRIVAL, "no garage or carport drawn to drive on to; " + detail, src, score=score)
+    return _nv(ARRIVAL, f"{NOT_PROOF} (a relaxed car can stop under cover and reach the garage); " + detail, src,
+               score=score)
 
 
 def report_routes(world: World, cfg, state):

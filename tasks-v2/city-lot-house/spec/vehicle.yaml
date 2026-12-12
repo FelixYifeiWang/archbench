@@ -4,9 +4,11 @@ vehicle:
   car:
     length: 4.7                         # regulations B: two cars, each 4.7 m long
     width: 1.8                          #   1.8 m wide
-    turning_circle: 11.0                #   11.0 m turning circle; rear-axle radius taken as 11/2 - 1.8/2
+    turning_circle: 11.0                #   11.0 m turning circle
+    wheelbase: 2.82                     # not in the documents: assumed 0.6 x length. Rear-axle radius
+                                        #   R = sqrt((TC/2)^2 - wheelbase^2) - width/2 = 3.82 m (vehicle.Car)
     rear_overhang: 0.22                 # typical compact car (not in the documents)
-    margin: 0.10
+    margin: 0.0                         # no body clearance beyond the car's own size: no document asks for one
   reverse: true                         # nothing forbids reversing in or out on this narrow street
   reverse_penalty: 2.0
   access: [street_frontage]             # site.json: the whole south edge fronts the street
@@ -21,6 +23,13 @@ vehicle:
   max_slope: 0.15
   max_step: 0.15
   clear_height: 2.2
+  # Grader v5.0: the norms above (max_slope, max_step, clear_height) are the grader's, not the documents'.
+  # A failure is proven only by a relaxed car past them (vehicle.World.relaxed): a disc of half the car's
+  # width, no turning circle, steps up to relax_max_step, slopes up to relax_max_slope, clear height
+  # down to relax_clear_height. A bay reached only in that band is NOT_VERIFIED, not FAIL.
+  relax_max_step: 0.20
+  relax_max_slope: 0.25
+  relax_clear_height: 2.0
   tree_clearance: 0.3
   obstacle_features: []
   cell: 0.25

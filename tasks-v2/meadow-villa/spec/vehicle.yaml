@@ -4,9 +4,11 @@ vehicle:
   car:
     length: 5.3                         # regulations B: design car 5.3 m long
     width: 1.9                          #   1.9 m wide
-    turning_circle: 12.0                #   12.0 m turning circle (kerb to kerb); rear-axle radius taken as 12/2 - 1.9/2
+    turning_circle: 12.0                #   12.0 m turning circle (kerb to kerb)
+    wheelbase: 3.18                     # not in the documents: assumed 0.6 x length. Rear-axle radius
+                                        #   R = sqrt((TC/2)^2 - wheelbase^2) - width/2 = 4.14 m (vehicle.Car)
     rear_overhang: 0.22                 # rear axle about 1.15 m from the bumper (typical large saloon; not in the documents)
-    margin: 0.10                        # body clearance kept to walls and posts
+    margin: 0.0                         # no body clearance beyond the car's own size: no document asks for one
   reverse: false                        # regulations B: "without reversing"; brief: "without manoeuvring"
   access: [gate]                        # site_report: the lane reaches the parcel at the gate (80, 0)
   drive_area: survey                    # site_report: only the survey area concerns the house
@@ -19,7 +21,14 @@ vehicle:
   others_parked: false                  # the regulation asks each car to reach the garage and leave
   max_slope: 0.15                       # a drive steeper than about 15% (over a 2 m baseline) is not drivable
   max_step: 0.15                        # kerb a car can mount slowly
-  clear_height: 2.2                     # cars pass under the building where the clear height is at least 2.2 m
+  clear_height: 2.1                     # regulations B: "Garage >= 2.10 m. Under beams >= 2.10 m" (clear ceiling height)
+  # Grader v5.0: max_slope and max_step above are the grader's norms, not the documents' (clear_height is quoted).
+  # A failure is proven only by a relaxed car past them (vehicle.World.relaxed): a disc of half the car's
+  # width, no turning circle, steps up to relax_max_step, slopes up to relax_max_slope, clear height
+  # down to relax_clear_height. A bay reached only in that band is NOT_VERIFIED, not FAIL.
+  relax_max_step: 0.20
+  relax_max_slope: 0.25
+  relax_clear_height: 2.0
   tree_clearance: 0.3                   # trunk radius + 0.3 m (site.json trees: the orchard)
   obstacle_features: [cottage, woods]   # site.json features: the gardener's cottage, the woods
   arrival:                              # brief: "The driver drops us at the door and then puts the car away";

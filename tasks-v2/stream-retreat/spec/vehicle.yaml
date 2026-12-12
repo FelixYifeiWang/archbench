@@ -4,9 +4,11 @@ vehicle:
   car:
     length: 5.5                         # regulations B: design car 5.5 m long
     width: 2.0                          #   2.0 m wide
-    turning_circle: 13.0                #   13.0 m turning circle; rear-axle radius taken as 13/2 - 2.0/2
+    turning_circle: 13.0                #   13.0 m turning circle
+    wheelbase: 3.30                     # not in the documents: assumed 0.6 x length. Rear-axle radius
+                                        #   R = sqrt((TC/2)^2 - wheelbase^2) - width/2 = 4.60 m (vehicle.Car)
     rear_overhang: 0.22                 # typical large car (not in the documents)
-    margin: 0.10
+    margin: 0.0                         # no body clearance beyond the car's own size: no document asks for one
   reverse: true                         # regulations B: "reversing out of a parking space is acceptable"
   reverse_penalty: 2.0
   access: [drive_end]                   # site_report: the gravel drive ends at the north-west corner (20, 70), z +8
@@ -22,6 +24,13 @@ vehicle:
   max_slope: 0.15                       # the hillside (about 50%) and the cliff are not drivable: the design must build the way
   max_step: 0.15
   clear_height: 2.2
+  # Grader v5.0: the norms above (max_slope, max_step, clear_height) are the grader's, not the documents'.
+  # A failure is proven only by a relaxed car past them (vehicle.World.relaxed): a disc of half the car's
+  # width, no turning circle, steps up to relax_max_step, slopes up to relax_max_slope, clear height
+  # down to relax_clear_height. A bay reached only in that band is NOT_VERIFIED, not FAIL.
+  relax_max_step: 0.20
+  relax_max_slope: 0.25
+  relax_clear_height: 2.0
   tree_clearance: 0.3                   # site.json trees: the hemlocks
   obstacle_features: [boulder]          # site.json features: the family's boulder (not in the terrain grid); the cliff is caught by the slope
   cell: 0.25
