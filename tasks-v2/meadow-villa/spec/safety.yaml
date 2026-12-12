@@ -1,83 +1,404 @@
-# safety.py (grader v4.0): life-safety admission for meadow-villa, rule revision 2026-12-11
-# (web2/evaluation-rules.json, projects.meadow-villa). Status letters from tasks-v2/PROVENANCE.md:
-# P primary text read, S secondary source, E estimate or not verified.
+# Grader v5.0: the regulatory review table for meadow-villa (rule review 2026-12-12, web2/evaluation-rules.json).
+# Every life-safety and code check, with three findings and a decision (archbench/grader2/safety.py):
+#   told      was the rule, with its number, in what the model was given?
+#   measured  can the grader decide it exactly?
+#   serious   life-safety / basic use / legal limit / comfort / energy / minor
+#   decision  block: a failure rejects; block-gross: rejects at twice the limit (Check.ratio);
+#             score: a failure is a condition (the design still passes, the score drops); drop: a note only
+#   category  the score category (life-safety or code)
+# NOT_VERIFIED (the grader could not decide) and NOT_APPLICABLE never block and are left out of the score.
 safety:
-  id: updated-metrics-2026-12-11
-  basis: "Poissy, Yvelines, France: French residential requirements (CCH) and Eurocodes with their national annexes"
+  id: review-2026-12-12
+  basis: 'Poissy, Yvelines, France: the regulations, site report and brief given to the model'
   requirements:
-    - check: Load path to the ground
-      disposition: keep
-      source: "NF EN 1990 / NF EN 1991-1-1 with French NA (S); structural mechanics"
-      clause: "every element's weight and imposed load reaches the ground through supporting elements"
-      units: kN
-      threshold: "100% of the load carried to the ground"
-      applicability: "every building"
-      reason: "geometry and self-weight only; no site input"
-    - check: Bending strength of floors and roofs
-      disposition: keep
-      inputs_unverified: [snow]
-      source: "NF EN 1991-1-1/NA imposed loads (S); NF EN 1990 6.10 combinations; material allowables"
-      clause: "factored bending demand within capacity"
-      units: kN m, MPa
-      threshold: "utilisation <= 1.0"
-      applicability: "every floor, roof, beam, stair and ramp that spans"
-      reason: "site snow input not verified: re-run with dead and imposed loads only; a failure then is verified, a pass is not"
-    - check: Shear and punching of floors and roofs
-      disposition: keep
-      inputs_unverified: [snow]
-      source: "NF EN 1991-1-1/NA (S); NF EN 1990"
-      clause: "factored shear and punching within capacity"
-      units: kN, MPa
-      threshold: "utilisation <= 1.0"
-      applicability: "every spanning floor and roof"
-      reason: "as bending"
-    - check: Columns and walls in compression
-      disposition: keep
-      inputs_unverified: [snow]
-      source: "NF EN 1991-1-1/NA (S); material allowables"
-      clause: "axial stress within the allowable and Euler buckling with a factor of safety of 3"
-      units: MPa
-      threshold: "utilisation <= 1.0"
-      applicability: "loaded columns and walls"
-      reason: "as bending"
-    - check: Guards at drops
-      disposition: keep
-      source: "CCH R.134-59 (PROVENANCE: P)"
-      clause: "guards of balconies, terraces, galleries and loggias at least 1.00 m high, or 0.80 m where the parapet is more than 0.50 m thick"
-      units: m
-      threshold: "1.00 m; 0.80 m with a parapet at least 0.50 m thick"
-      applicability: "reachable edges of floors, balconies and terraces; found as edges dropping more than 1.00 m within 0.50 m (measurement method)"
-      exceptions: "0.80 m where the parapet is at least 0.50 m thick"
-      reason: "sourced French residential guard requirement; the gap rules are admitted apart"
-    - check: Guard openings
-      disposition: exclude
-      reason: "detailed guard rules (gaps under 0.11 m up to 0.80 m, 0.18 m above) come from NF P01-012, whose current edition has not been read: catalogue existence is not verification"
-    - check: low sill guards
-      disposition: keep
-      source: "CCH R.134-59 (PROVENANCE: P)"
-      clause: "above the ground floor, a window whose sill is under 0.90 m above the floor has protection up to 1.00 m"
-      units: m
-      threshold: "sill 0.90 m; protection to 1.00 m"
-      applicability: "windows above the ground floor"
-      reason: "sourced French residential requirement"
-    - check: Stairs
-      disposition: project
-      reason: "Part B stair thresholds are project standards, not a cited law (PROVENANCE: Part B, E)"
-    - check: Bearing pressure on the ground
-      disposition: exclude
-      reason: "borehole-derived soil capacities and strata are estimates (PROVENANCE: boreholes, layer depths, 200 / 600 kPa, E)"
-    - check: Wind overturning and sliding
-      disposition: exclude
-      reason: "site wind input not verified for this parcel"
-    - check: Lateral system in both directions
-      disposition: exclude
-      reason: "not applicable only through a parcel-specific hazard exemption (seismic zone 1), which is not verified"
-    - check: No soft storey
-      disposition: exclude
-      reason: "not applicable only through a parcel-specific hazard exemption (seismic zone 1), which is not verified"
-    - check: Floor diaphragms
-      disposition: exclude
-      reason: "not applicable only through a parcel-specific hazard exemption (seismic zone 1), which is not verified"
-    - check: Floors above the flood
-      disposition: exclude
-      reason: "not applicable only through a parcel-specific hazard exemption (outside the flood risk plan), which is not verified"
+  - check: Load path to the ground
+    group: structure
+    decision: block
+    category: life-safety
+    told: 'implied: loads are given and a building must stand'
+    measured: exact after the v5 fixes (primary structure only)
+    serious: life-safety
+    threshold: every wall, column, beam, slab, stair, roof and foundation rests on something that reaches the ground
+    reason: a floating primary element is a building that cannot stand
+  - check: Bending strength of floors and roofs
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'partly: loads, materials and the design code are given; the capacity method is the grader''s'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: life-safety
+    threshold: utilisation <= 1.0; rejects at a robust element utilisation >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Shear and punching of floors and roofs
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'partly: loads, materials and the design code are given; the capacity method is the grader''s'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: life-safety
+    threshold: utilisation <= 1.0; rejects at >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Columns and walls in compression
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'partly: loads are given; allowable stresses and buckling FS 3 are the grader''s'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: life-safety
+    threshold: crushing and buckling utilisation <= 1.0; rejects at >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Wall slenderness
+    group: structure
+    decision: drop
+    category: code
+    told: 'absent: h/t <= 27 is a masonry limit not in the documents'
+    measured: unsound for concrete and timber
+    serious: minor
+    threshold: storey height / thickness <= 27
+    reason: not told to the model
+  - check: Bearing pressure on the ground
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'stated: allowable pressure of each stratum in the site report'
+    measured: 'approximate: load takedown to footings'
+    serious: life-safety
+    threshold: mean contact pressure <= allowable; rejects at >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Deflection of floors and roofs
+    group: structure
+    decision: score
+    category: code
+    told: 'stated: span limits in the regulations'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: comfort
+    threshold: the regulations' span / deflection limits
+    reason: serviceability, not safety
+  - check: Footing depth
+    group: structure
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: the minimum depth below ground in the regulations
+    reason: frost or scour protection; not an immediate danger
+  - check: Wind overturning and sliding
+    group: structure
+    decision: drop
+    category: life-safety
+    told: 'partly: wind speed given; FS 1.5 and friction 0.5 are the grader''s'
+    measured: unsound formula
+    serious: minor
+    threshold: overturning and sliding FS >= 1.5
+    reason: the formula is unsound; a house does not overturn
+  - check: Floors above the flood
+    group: structure
+    decision: block
+    category: life-safety
+    told: 'stated: flood levels in the regulations and site report'
+    measured: 'exact: each space''s floor elements, 2 cm tolerance'
+    serious: life-safety
+    threshold: city rooms >= +0.35, parking >= +0.25; stream >= -0.74 above the falls, -6.54 below; meadow not applicable
+    reason: habitable floors below the design flood
+  - check: Lateral system in both directions
+    group: structure
+    decision: block
+    category: life-safety
+    told: 'stated: city SDC D, a lateral system in both directions on every storey; meadow zone 1 and stream SDC A exempt'
+    measured: 'exact: existence of a wall line or frame line per direction per storey'
+    serious: life-safety
+    threshold: at least one lateral line in each main direction on every storey
+    reason: no lateral system at all in a direction
+  - check: Lateral wall area
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'partly: the rule is stated, the wall-area proxy is the grader''s'
+    measured: approximate
+    serious: life-safety
+    threshold: wall plan area >= 1.5% of the storey floor per direction
+    reason: a proxy
+  - check: No soft storey
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'stated: 70% of the storey above (city)'
+    measured: 'approximate: stiffness proxy'
+    serious: life-safety
+    threshold: stiffness >= 70% of the storey above
+    reason: a proxy
+  - check: Floor diaphragms
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'partly: ''no large gaps without a stiff diaphragm''; the 50% limit is the grader''s'
+    measured: approximate
+    serious: life-safety
+    threshold: openings <= 50% of a floor
+    reason: qualitative rule
+  - check: Cantilevers backed by the floor behind them
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'stated: stream regulations B, backed by 1.5 x its length'
+    measured: approximate
+    serious: life-safety
+    threshold: backspan >= 1.5 x cantilever
+    reason: strength is covered by the bending check
+  - check: Reach on foot
+    group: walk
+    decision: block
+    category: code
+    told: 'stated: regulations B ''Reaching the rooms'''
+    measured: exact after the v5 fixes; unclear spaces are not verified
+    serious: basic use
+    threshold: every room reachable on foot from the site access
+    reason: a room nobody can walk into makes the house unusable
+  - check: Levels connected
+    group: walk
+    decision: drop
+    category: code
+    told: implied
+    measured: duplicate
+    serious: basic use
+    reason: duplicate of 'Reach on foot'
+  - check: Guards at drops
+    group: walk
+    decision: block
+    category: life-safety
+    told: 'stated: guard height and the drop that needs one'
+    measured: exact (every failing edge checked by hand in the v5 audit)
+    serious: life-safety
+    threshold: 'city drop > 0.75 m: 1.00 m guard; meadow drop > 1.00 m: 1.00 m (0.80 on a 0.50 m parapet); stream 0.76 m
+      within 0.91 m: 0.91 m'
+    reason: falls from height
+  - check: Guard openings
+    group: walk
+    decision: block
+    category: life-safety
+    told: 'stated: regulations A ''Safety in use'''
+    measured: exact away from joints; joints are not verified
+    serious: life-safety
+    threshold: gaps under 0.11 m up to 0.80 m, under 0.18 m above
+    reason: a child can fall through
+  - check: Stairs
+    group: walk
+    decision: score
+    category: code
+    told: 'stated: risers, goings, width, headroom, flight rise'
+    measured: exact on treads; landscape steps not applicable
+    serious: minor
+    threshold: the regulations' stair dimensions
+    reason: a stair slightly off the dimensions is a correction, not a danger; a missing stair is caught by 'Reach on foot'
+  - check: Door clear width
+    group: walk
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 rewrite
+    serious: minor
+    threshold: city 0.80 m, meadow 0.90 / 0.80 m, stream 0.80 m
+    reason: accessibility and moving furniture
+  - check: Door clear height
+    group: walk
+    decision: score
+    category: code
+    told: stated
+    measured: conservative
+    serious: minor
+    threshold: 2.03-2.05 m
+    reason: minor
+  - check: Ramps
+    group: walk
+    decision: score
+    category: code
+    told: stated
+    measured: exact
+    serious: minor
+    threshold: meadow 1:8, stream 1:12
+    reason: minor
+  - check: cars reach every parking space and leave
+    group: vehicle
+    decision: score
+    category: code
+    told: 'stated: car size, turning circle, reversing allowed or not'
+    measured: 'approximate: a planner''s failure to find a path is not a proof'
+    serious: minor
+    threshold: every bay reached and left as the regulations say
+    reason: parking is function, not safety
+  - check: drop-off at the entrance
+    group: vehicle
+    decision: score
+    category: code
+    told: 'stated: brief and regulations B'
+    measured: approximate
+    serious: minor
+    threshold: car stops at the covered entrance, then reaches the garage
+    reason: function
+  - check: ceiling height
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: the regulations' clear heights
+    reason: habitability
+  - check: glazing ratio
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: city 10% per habitable room, meadow 1/6 of habitable floor, stream 8%
+    reason: daylight
+  - check: openable ratio
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: city 5%, stream 4%
+    reason: ventilation
+  - check: fresh air
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: conservative
+    serious: comfort
+    threshold: every habitable room has windows that open
+    reason: ventilation
+  - check: daylight
+    group: light
+    decision: score
+    category: code
+    told: 'stated: EN 17037'
+    measured: conservative (ERC omitted)
+    serious: comfort
+    threshold: DF 2.1% over 50% and 0.7% over 95% of the room
+    reason: daylight
+  - check: sun living
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: conservative
+    serious: comfort
+    threshold: 1.5 h of sun on 21 March in one living space
+    reason: comfort
+  - check: low sill guards
+    group: light
+    decision: block
+    category: life-safety
+    told: 'stated: regulations A ''Safety in use'''
+    measured: conservative
+    serious: life-safety
+    threshold: upper-floor openable sill under 0.90 m needs protection to 1.00 m
+    reason: falls from windows
+  - check: roof falls and no ponding
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: flat roofs fall 2% (city pitched tiles 30 degrees), no ponding
+    reason: maintenance
+  - check: within the survey area
+    group: rules
+    decision: block
+    category: code
+    told: 'stated: only the site.json area concerns the house'
+    measured: exact
+    serious: legal limit
+    threshold: every element inside the survey
+    reason: outside the plot
+  - check: height above natural ground
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: 15 m
+    reason: zoning limit
+  - check: emprise au sol
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: 70% of the plot
+    reason: zoning limit
+  - check: pleine terre
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: 15% open soil
+    reason: zoning limit
+  - check: parking spaces
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact
+    serious: minor
+    threshold: at least 2 car spaces
+    reason: programme
+  - check: fences at most 2 m
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact
+    serious: minor
+    threshold: 2 m
+    reason: minor
+  - check: space per person
+    group: program
+    decision: score
+    category: code
+    told: stated
+    measured: exact
+    serious: minor
+    threshold: 14 m2 / 33 m3 each for 4, then 10 m2 / 23 m3
+    reason: space standard
+  - check: 'envelope U: walls'
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: energy
+    threshold: meadow 0.20; stream framed 0.34, mass 0.47
+    reason: energy
+  - check: 'envelope U: roofs'
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: energy
+    threshold: meadow 0.15; stream 0.15
+    reason: energy
+  - check: 'envelope U: windows'
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: energy
+    threshold: meadow 1.3; stream 1.70
+    reason: energy

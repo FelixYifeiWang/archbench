@@ -63,7 +63,12 @@ class Check:
     passed: bool | None = None   # the requirement fully met (worst case governs); None: run.py decides from score
     severity: str = ""    # "life-safety", "code", "brief", "drawings"; empty: run.py decides
     # Rule revision 2026-12-11 (safety.py): life-safety outcome and rule admission
+    # Grader v5.0: a module sets outcome itself when it cannot decide. "NOT_VERIFIED": nothing drawn to measure,
+    # ambiguous geometry, an exception, or a result inside the measurement tolerance of the limit (start detail with
+    # the reason). "NOT_APPLICABLE": positive evidence that the requirement does not arise. Left empty, safety.py
+    # reads PASS / FAIL from passed or score. NOT_VERIFIED never blocks and is left out of the score.
     outcome: str = ""     # "PASS", "FAIL", "NOT_VERIFIED", "NOT_APPLICABLE"
+    ratio: float | None = None   # strength checks: robust element-level demand / limit (gross failure at >= 2)
     disposition: str = ""  # "keep", "exclude", "project" (spec safety table)
     admission: dict | None = None   # source, clause, units, threshold, applicability, exceptions, reason
     verified: dict | None = None    # the same check re-run with the unverified inputs taken out
@@ -83,6 +88,8 @@ class Check:
             d["admission"] = self.admission
         if self.verified:
             d["verified"] = {k: (v[:400] if isinstance(v, str) else v) for k, v in self.verified.items()}
+        if self.ratio is not None and np.isfinite(self.ratio):
+            d["ratio"] = round(float(self.ratio), 3)
         if self.value is not None and np.isfinite(self.value):
             d["value"] = round(float(self.value), 4)
         if self.source:

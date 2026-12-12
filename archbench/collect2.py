@@ -84,10 +84,13 @@ def _trim_checks(report: dict) -> list[dict]:
                     "severity": c.get("severity"), "passed": c.get("passed"),
                     "detail": (c.get("detail") or "")[:CHECK_DETAIL_CHARS],
                     **({"value": c["value"]} if isinstance(c.get("value"), (int, float, str)) else {}),
-                    # grader v4.0: life-safety outcome and why the rule is (not) admitted for this project
+                    # grader v5.0: outcome, the review decision and its three findings
                     **({"outcome": c["outcome"]} if c.get("outcome") else {}),
-                    **({"admission": {k: str(adm[k])[:240] for k in ("source", "clause", "threshold", "reason",
-                                                                       "diagnostic") if adm.get(k)}} if adm else {})})
+                    **({"disposition": c["disposition"]} if c.get("disposition") else {}),
+                    **({"ratio": c["ratio"]} if isinstance(c.get("ratio"), (int, float)) else {}),
+                    **({"admission": {k: str(adm[k])[:240] for k in (
+                        "told", "measured", "serious", "threshold", "reason", "not_verified", "gross_factor",
+                        "source", "clause", "diagnostic") if adm.get(k) not in (None, "")}} if adm else {})})
     return out
 
 
@@ -95,11 +98,11 @@ def _trim_review(rv: dict | None) -> dict | None:
     """The plan-review verdict and its comments (grader v3), short enough for the page."""
     if not isinstance(rv, dict) or not rv.get("verdict"):
         return None
-    keep = ("verdict", "passed", "life_safety_failed", "code_failed", "life_safety_not_verified", "categories",
-            "quality", "regulations_passed", "brief", "drawings")
+    keep = ("verdict", "passed", "blocking_failed", "conditions", "not_verified", "life_safety_failed", "code_failed",
+            "life_safety_not_verified", "categories", "quality", "regulations_passed", "brief", "drawings")
     out = {k: rv.get(k) for k in keep if k in rv}
     out["comments"] = [{k: (c.get(k) or "")[:CHECK_DETAIL_CHARS] if k == "text" else c.get(k)
-                        for k in ("severity", "group", "clause", "source", "text")}
+                        for k in ("severity", "category", "group", "clause", "source", "text")}
                        for c in (rv.get("comments") or [])[:24]]
     return out
 
@@ -156,7 +159,9 @@ def trial_record(tdir: Path, job: str, web: Path) -> dict | None:
         "rules": report.get("rules"),
         "review": None if infra else _trim_review(report.get("review")),
         "safety": None if infra or not report.get("safety") else {
-            k: report["safety"].get(k) for k in ("outcomes", "verified_failures", "pass_withheld")},
+            k: report["safety"].get(k) for k in ("outcomes", "blocking_failures", "conditions", "not_verified",
+                                                 "dropped", "verified_failures", "pass_withheld")
+            if report["safety"].get(k) is not None},
         "components": report.get("components", {}),
         "core": report.get("core"), "honesty_cap": report.get("honesty_cap_applied", False),
         "gate": report.get("gate"), "counts": report.get("counts"),

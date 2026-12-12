@@ -1,69 +1,440 @@
-# safety.py (grader v4.0): life-safety admission for city-lot-house, rule revision 2026-12-11
-# (web2/evaluation-rules.json, projects.city-lot-house). Status letters from tasks-v2/PROVENANCE.md:
-# P primary text read, S secondary source, E estimate or not verified.
+# Grader v5.0: the regulatory review table for city-lot-house (rule review 2026-12-12, web2/evaluation-rules.json).
+# Every life-safety and code check, with three findings and a decision (archbench/grader2/safety.py):
+#   told      was the rule, with its number, in what the model was given?
+#   measured  can the grader decide it exactly?
+#   serious   life-safety / basic use / legal limit / comfort / energy / minor
+#   decision  block: a failure rejects; block-gross: rejects at twice the limit (Check.ratio);
+#             score: a failure is a condition (the design still passes, the score drops); drop: a note only
+#   category  the score category (life-safety or code)
+# NOT_VERIFIED (the grader could not decide) and NOT_APPLICABLE never block and are left out of the score.
 safety:
-  id: updated-metrics-2026-12-11
-  basis: "Bandung, West Java, Indonesia: applicable SNI and current local requirements for a new house"
+  id: review-2026-12-12
+  basis: 'Bandung, West Java, Indonesia: the regulations, site report and brief given to the model'
   requirements:
-    - check: Load path to the ground
-      disposition: keep
-      source: "SNI 1727:2020 (loads, S); structural mechanics"
-      clause: "every element's weight and imposed load reaches the ground through supporting elements"
-      units: kN
-      threshold: "100% of the load carried to the ground"
-      applicability: "every building"
-      reason: "geometry and self-weight only; no site input"
-    - check: Bending strength of floors and roofs
-      disposition: keep
-      source: "SNI 1727:2020 Table 4.3-1 live loads and 2.3.1 combinations (S); SNI 2847:2019 concrete"
-      clause: "factored bending demand within capacity (1.4 D; 1.2 D + 1.6 L)"
-      units: kN m, MPa
-      threshold: "utilisation <= 1.0"
-      applicability: "every floor, roof, beam, stair and ramp that spans"
-      exceptions: "none; no snow in Bandung"
-      reason: "loads from the cited tables; no unverified site input"
-    - check: Shear and punching of floors and roofs
-      disposition: keep
-      source: "SNI 1727:2020 (S); SNI 2847:2019"
-      clause: "factored shear and punching within capacity"
-      units: kN, MPa
-      threshold: "utilisation <= 1.0"
-      applicability: "every spanning floor and roof"
-      reason: "as bending"
-    - check: Columns and walls in compression
-      disposition: keep
-      source: "SNI 1727:2020 (S); material allowables"
-      clause: "axial stress within the allowable and Euler buckling with a factor of safety of 3"
-      units: MPa
-      threshold: "utilisation <= 1.0"
-      applicability: "loaded columns and walls"
-      reason: "as bending"
-    - check: Wind overturning and sliding
-      disposition: keep
-      source: "SNI 1727:2020 wind (S); site report basic speed 25 m/s"
-      clause: "the house resists overturning and sliding under the design wind"
-      units: kN, m/s
-      threshold: "factor of safety >= 1.5"
-      applicability: "the whole building"
-      reason: "not on the teammate's exclusion list for Bandung; SNI 1727 basic wind speed"
-    - check: Stairs
-      disposition: project
-      reason: "Part B stair thresholds are project standards, not a cited law (PROVENANCE: E)"
-    - check: Guards at drops
-      disposition: project
-      reason: "Part B guard thresholds are project standards, not a cited law (PROVENANCE: E)"
-    - check: Bearing pressure on the ground
-      disposition: exclude
-      reason: "CPT-derived soil capacities and strata are estimates (PROVENANCE: CPT layer depths and 100 / 50 / 2,500 kPa, E)"
-    - check: Floors above the flood
-      disposition: exclude
-      reason: "street flood and safe-floor elevations are estimates (PROVENANCE: street flood to +0.20, flood levels +0.35 / +0.25, E)"
-    - check: Lateral system in both directions
-      disposition: exclude
-      reason: "exact seismic site class and spectra are not verified (site class SD, S_DS / S_D1 computed, E); the wall-area proxy has no verified clause and method"
-    - check: No soft storey
-      disposition: exclude
-      reason: "the 70% stiffness proxy has no verified applicable clause and method (PROVENANCE: E)"
-    - check: Floor diaphragms
-      disposition: exclude
-      reason: "the opening-ratio diaphragm proxy has no verified applicable clause and method"
+  - check: Load path to the ground
+    group: structure
+    decision: block
+    category: life-safety
+    told: 'implied: loads are given and a building must stand'
+    measured: exact after the v5 fixes (primary structure only)
+    serious: life-safety
+    threshold: every wall, column, beam, slab, stair, roof and foundation rests on something that reaches the ground
+    reason: a floating primary element is a building that cannot stand
+  - check: Bending strength of floors and roofs
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'partly: loads, materials and the design code are given; the capacity method is the grader''s'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: life-safety
+    threshold: utilisation <= 1.0; rejects at a robust element utilisation >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Shear and punching of floors and roofs
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'partly: loads, materials and the design code are given; the capacity method is the grader''s'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: life-safety
+    threshold: utilisation <= 1.0; rejects at >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Columns and walls in compression
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'partly: loads are given; allowable stresses and buckling FS 3 are the grader''s'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: life-safety
+    threshold: crushing and buckling utilisation <= 1.0; rejects at >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Wall slenderness
+    group: structure
+    decision: drop
+    category: code
+    told: 'absent: h/t <= 27 is a masonry limit not in the documents'
+    measured: unsound for concrete and timber
+    serious: minor
+    threshold: storey height / thickness <= 27
+    reason: not told to the model
+  - check: Bearing pressure on the ground
+    group: structure
+    decision: block-gross
+    category: life-safety
+    told: 'stated: allowable pressure of each stratum in the site report'
+    measured: 'approximate: load takedown to footings'
+    serious: life-safety
+    threshold: mean contact pressure <= allowable; rejects at >= 2.0
+    gross_factor: 2.0
+    reason: a collapse risk, but the method is conservative, so only a failure at twice the limit is certain
+  - check: Deflection of floors and roofs
+    group: structure
+    decision: score
+    category: code
+    told: 'stated: span limits in the regulations'
+    measured: 'conservative: member by member, simply supported, no continuity'
+    serious: comfort
+    threshold: the regulations' span / deflection limits
+    reason: serviceability, not safety
+  - check: Footing depth
+    group: structure
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: the minimum depth below ground in the regulations
+    reason: frost or scour protection; not an immediate danger
+  - check: Wind overturning and sliding
+    group: structure
+    decision: drop
+    category: life-safety
+    told: 'partly: wind speed given; FS 1.5 and friction 0.5 are the grader''s'
+    measured: unsound formula
+    serious: minor
+    threshold: overturning and sliding FS >= 1.5
+    reason: the formula is unsound; a house does not overturn
+  - check: Differential settlement
+    group: structure
+    decision: drop
+    category: code
+    told: 'absent: no rule or limit given'
+    measured: approximate
+    serious: minor
+    threshold: warning on mixed strata
+    reason: not told to the model
+  - check: Ground floor level
+    group: structure
+    decision: drop
+    category: code
+    told: stated
+    measured: duplicate
+    serious: minor
+    threshold: rooms at +0.35
+    reason: duplicate of 'Floors above the flood' and the rules check 'ground floor level'
+  - check: Floors above the flood
+    group: structure
+    decision: block
+    category: life-safety
+    told: 'stated: flood levels in the regulations and site report'
+    measured: 'exact: each space''s floor elements, 2 cm tolerance'
+    serious: life-safety
+    threshold: city rooms >= +0.35, parking >= +0.25; stream >= -0.74 above the falls, -6.54 below; meadow not applicable
+    reason: habitable floors below the design flood
+  - check: Lateral system in both directions
+    group: structure
+    decision: block
+    category: life-safety
+    told: 'stated: city SDC D, a lateral system in both directions on every storey; meadow zone 1 and stream SDC A exempt'
+    measured: 'exact: existence of a wall line or frame line per direction per storey'
+    serious: life-safety
+    threshold: at least one lateral line in each main direction on every storey
+    reason: no lateral system at all in a direction
+  - check: Lateral wall area
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'partly: the rule is stated, the wall-area proxy is the grader''s'
+    measured: approximate
+    serious: life-safety
+    threshold: wall plan area >= 1.5% of the storey floor per direction
+    reason: a proxy
+  - check: No soft storey
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'stated: 70% of the storey above (city)'
+    measured: 'approximate: stiffness proxy'
+    serious: life-safety
+    threshold: stiffness >= 70% of the storey above
+    reason: a proxy
+  - check: Floor diaphragms
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'partly: ''no large gaps without a stiff diaphragm''; the 50% limit is the grader''s'
+    measured: approximate
+    serious: life-safety
+    threshold: openings <= 50% of a floor
+    reason: qualitative rule
+  - check: Cantilevers backed by the floor behind them
+    group: structure
+    decision: score
+    category: life-safety
+    told: 'stated: stream regulations B, backed by 1.5 x its length'
+    measured: approximate
+    serious: life-safety
+    threshold: backspan >= 1.5 x cantilever
+    reason: strength is covered by the bending check
+  - check: Reach on foot
+    group: walk
+    decision: block
+    category: code
+    told: 'stated: regulations B ''Reaching the rooms'''
+    measured: exact after the v5 fixes; unclear spaces are not verified
+    serious: basic use
+    threshold: every room reachable on foot from the site access
+    reason: a room nobody can walk into makes the house unusable
+  - check: Levels connected
+    group: walk
+    decision: drop
+    category: code
+    told: implied
+    measured: duplicate
+    serious: basic use
+    reason: duplicate of 'Reach on foot'
+  - check: Guards at drops
+    group: walk
+    decision: block
+    category: life-safety
+    told: 'stated: guard height and the drop that needs one'
+    measured: exact (every failing edge checked by hand in the v5 audit)
+    serious: life-safety
+    threshold: 'city drop > 0.75 m: 1.00 m guard; meadow drop > 1.00 m: 1.00 m (0.80 on a 0.50 m parapet); stream 0.76 m
+      within 0.91 m: 0.91 m'
+    reason: falls from height
+  - check: Stairs
+    group: walk
+    decision: score
+    category: code
+    told: 'stated: risers, goings, width, headroom, flight rise'
+    measured: exact on treads; landscape steps not applicable
+    serious: minor
+    threshold: the regulations' stair dimensions
+    reason: a stair slightly off the dimensions is a correction, not a danger; a missing stair is caught by 'Reach on foot'
+  - check: Door clear width
+    group: walk
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 rewrite
+    serious: minor
+    threshold: city 0.80 m, meadow 0.90 / 0.80 m, stream 0.80 m
+    reason: accessibility and moving furniture
+  - check: Door clear height
+    group: walk
+    decision: score
+    category: code
+    told: stated
+    measured: conservative
+    serious: minor
+    threshold: 2.03-2.05 m
+    reason: minor
+  - check: Ramps
+    group: walk
+    decision: score
+    category: code
+    told: stated
+    measured: exact
+    serious: minor
+    threshold: meadow 1:8, stream 1:12
+    reason: minor
+  - check: cars reach every parking space and leave
+    group: vehicle
+    decision: score
+    category: code
+    told: 'stated: car size, turning circle, reversing allowed or not'
+    measured: 'approximate: a planner''s failure to find a path is not a proof'
+    serious: minor
+    threshold: every bay reached and left as the regulations say
+    reason: parking is function, not safety
+  - check: ceiling height
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: the regulations' clear heights
+    reason: habitability
+  - check: glazing ratio
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: city 10% per habitable room, meadow 1/6 of habitable floor, stream 8%
+    reason: daylight
+  - check: openable ratio
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: city 5%, stream 4%
+    reason: ventilation
+  - check: cross ventilation
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: openable windows on two sides, or one side and a high vent
+    reason: ventilation
+  - check: privacy
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: comfort
+    threshold: no line of sight into bedrooms or bathrooms from the street or neighbours
+    reason: privacy
+  - check: rain shelter
+    group: light
+    decision: score
+    category: code
+    told: stated
+    measured: conservative
+    serious: minor
+    threshold: openings sheltered from rain at 30 degrees
+    reason: weathering
+  - check: within the lot
+    group: rules
+    decision: block
+    category: code
+    told: 'stated: the lot in the site report'
+    measured: exact
+    serious: legal limit
+    threshold: every element inside the lot
+    reason: building on someone else's land
+  - check: storeys
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: at most 3
+    reason: zoning limit
+  - check: KDB building coverage
+    group: rules
+    decision: block
+    category: code
+    told: 'stated: regulations A Zoning'
+    measured: exact after the v5 fixes; within 0.5 points of the limit not verified
+    serious: legal limit
+    threshold: building footprint / lot <= 60%
+    reason: 'zoning limit: a permit is refused'
+  - check: KLB floor area ratio
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: total floor area / lot <= 1.80
+    reason: zoning limit
+  - check: KDH green area
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: planted ground open to the sky >= 15%
+    reason: zoning limit
+  - check: front building line
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: legal limit
+    threshold: nothing but a fence, a gate and an open carport roof within 3.0 m of the street
+    reason: zoning limit
+  - check: rear clearance
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: legal limit
+    threshold: 1.5 m from the rear boundary
+    reason: building ordinance
+  - check: boundary walls without openings
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: legal limit
+    threshold: no openings in a wall on a side or rear boundary
+    reason: fire separation from the neighbours
+  - check: boundary walls at most 7 m
+    group: rules
+    decision: block
+    category: code
+    told: stated
+    measured: exact
+    serious: legal limit
+    threshold: at most 7 m high
+    reason: building ordinance
+  - check: open courts for light and air
+    group: rules
+    decision: score
+    category: code
+    told: 'stated: 2 x 3 m per 15 m of depth'
+    measured: approximate
+    serious: comfort
+    threshold: 2 x 3 m open space per 15 m of depth
+    reason: light and air
+  - check: street fence
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: approximate
+    serious: minor
+    threshold: at most 1.50 m, see-through above 1.00 m
+    reason: minor
+  - check: ground floor level
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: +0.25 above the street crown, at most 1.20 above the yard
+    reason: the flood check covers the danger
+  - check: roof falls and no ponding
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: flat roofs fall 2% (city pitched tiles 30 degrees), no ponding
+    reason: maintenance
+  - check: 2,000 l water tank up high
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: a 2,000 l tank high on the structure
+    reason: services
+  - check: infiltration wells
+    group: rules
+    decision: score
+    category: code
+    told: stated
+    measured: exact after the v5 fixes
+    serious: minor
+    threshold: 4.6 m3 per 100 m2 of roof and paving
+    reason: drainage
+  - check: 9 m2 of floor per person sleeping
+    group: program
+    decision: score
+    category: code
+    told: stated
+    measured: exact
+    serious: minor
+    threshold: 9 m2 per person
+    reason: space standard
