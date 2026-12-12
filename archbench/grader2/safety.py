@@ -61,9 +61,8 @@ NO_EVIDENCE = (("columns and walls", "no loaded columns or walls"),)
 # space). Phrases as the modules write them; a grader-side uncertainty (tolerance bands, ambiguous readings, raster
 # limits, a search that is not a proof) never matches.
 INCOMPLETE = ("not drawn (no room polygon)", "nothing built inside its polygon", "rooms not drawn on the plan",
-              "no rooms drawn", "no interior room polygons", "no spaces in design.json", "no structural material",
-              "typed other", "typed 'other'", "not named by element id", "no columns or walls in the model",
-              "has no floor drawn")
+              "no rooms drawn", "no interior room polygons", "no spaces in design.json", "no material in design.json",
+              "not named by element id")
 
 
 def incomplete(reason: str) -> str | None:

@@ -23,6 +23,7 @@ TABLE = {"safety": {"id": "test-rules", "requirements": [
     {"check": "ground floor level", "group": "rules", "decision": "score", "category": "code"},
     {"check": "escape windows", "decision": "block", "category": "life-safety"},
     {"check": "Columns and walls", "decision": "block-gross", "category": "life-safety"},
+    {"check": "Floors above the flood", "decision": "block", "category": "life-safety"},
 ]}}
 
 
@@ -84,7 +85,7 @@ def test_a_check_the_module_could_not_decide_never_blocks_and_is_not_scored():
 
 
 @pytest.mark.parametrize("name,group,detail", [
-    ("Load path to the ground", "structure", "not verified: E01, E02 have no structural material in design.json"),
+    ("Load path to the ground", "structure", "not verified: E01 (no structural material: no material in design.json)"),
     ("Guards at drops", "walk", "not verified: no rooms drawn on the plan"),
     ("escape windows", "light", "not verified: BED1 not drawn (no room polygon)"),
 ])
@@ -99,16 +100,21 @@ def test_a_blocking_check_the_design_left_no_evidence_for_rejects(name, group, d
 
 
 def test_a_gross_only_check_the_design_left_no_evidence_for_rejects_without_a_ratio():
-    nv = ls("Columns and walls in compression", score=0.0, detail="not verified: no columns or walls in the model")
+    why = "would govern but cannot be checked: R01 (no structural material: no material in design.json)."
+    nv = ls("Bending strength of floors and roofs", score=0.0, detail="not verified: " + why)
     s, rv, _, _ = graded([ls("Load path to the ground"), nv, code(), brief()])
     assert nv.outcome == "FAIL" and nv.ratio is None and rv["verdict"] == "rejected"
-    assert s["incomplete"] == [{"check": nv.name, "reason": "no columns or walls in the model"}]
+    assert s["incomplete"] == [{"check": nv.name, "reason": why}]
 
 
 @pytest.mark.parametrize("decision_check,detail", [
     ("glazing ratio", "not verified: no room polygons to measure"),                       # score, not blocking
     ("Guards at drops", "not verified: the edge lies within the 0.15 m tolerance band"),  # grader-side doubt
     ("Load path to the ground", "structural model failed: ValueError"),                    # grader error
+    ("Load path to the ground", "not verified: W01 (typed other)"),                        # 'other' is a contract type
+    ("Load path to the ground", "not verified: R01 (no structural material: 'render' is not structural)"),
+    ("Columns and walls in compression", "not verified: no columns or walls in the model"),  # may all be 'other'
+    ("Floors above the flood", "not verified: S07 not measured (part of it has no floor drawn)"),
 ])
 def test_an_undecided_check_rejects_only_when_blocking_and_the_design_left_the_evidence_out(decision_check, detail):
     group = {"Guards at drops": "walk", "glazing ratio": "light"}.get(decision_check, "structure")

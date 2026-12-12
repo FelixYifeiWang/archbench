@@ -322,6 +322,13 @@ def _num(x, default=0.0) -> float:
         return default
 
 
+def _no_smat(material: str | None) -> str:
+    """Why an element has no structural material: none given in design.json (the contract asks for one), or a
+    declared material that is not structural."""
+    return ("no structural material: no material in design.json" if not material
+            else f"no structural material: '{material}' is not structural")
+
+
 def _element_props(e, cfg) -> _El:
     uw = cfg["unit_weight_kN_m3"]
     flags = []
@@ -2846,7 +2853,7 @@ def _span_outcome(name, items, tol, what, extra_nv=()):
                                                      "insulation between, which the layer list cannot say: "
                                                      + "; ".join(parts) + ". ")
     if undet or extra_nv:
-        parts = [f"{it['id']} ({it['nv'] or ('no structural material' if not it['mat'] else 'no span found between its supports')})"
+        parts = [f"{it['id']} ({it['nv'] or (_no_smat(it.get('raw')) if not it['mat'] else 'no span found between its supports')})"
                  for it in undet[:4]] + list(extra_nv)
         return ratio, rblock, None, "NOT_VERIFIED", ("not verified: would govern but cannot be checked: "
                                                      + "; ".join(parts) + ". ")
@@ -2917,7 +2924,7 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
                 rc = rob(r, uc, mask) if uc is not None and len(uc) == len(u) else rf
                 mx = float(np.max(u if mask is None else u[mask]))
                 it_ = {"u": rb, "id": el.id, "mat": el.smat, "g": bool(g[k]), "n": n_, "mx": mx, "fav": rf,
-                       "cert": rc, "nv": nv}
+                       "cert": rc, "nv": nv, "raw": el.material}
                 if blk_key:
                     # the same reading (certain demand, favourable build-up) against the largest capacity
                     src_ = cert_rows.get(k) or fav_rows.get(k) or r
@@ -3918,7 +3925,7 @@ def _check_lateral(td: Takedown, sub, site, cfg) -> list:
                 tgt = line if el.smat in STRUCT_MAT else line_unknown
                 for key, L in (("x", Lx), ("y", Ly)):
                     if L > tgt[key][0]:
-                        tgt[key] = (L, el.id if tgt is line else f"{el.id}, no structural material")
+                        tgt[key] = (L, el.id if tgt is line else f"{el.id}, {_no_smat(el.material)}")
                 if el.smat in mats or el.material in mats:
                     E = _E_kPa(el.smat or el.material, cfg)
                     for key, pieces in _wall_pieces(M, k, zc, theta, tol).items():
