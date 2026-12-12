@@ -50,6 +50,7 @@ structure:
       - {G: 1.2, Q: 1.6, S: 0.0}
     concrete_fck_MPa: 25
     concrete_k: 0.15
+    design_code: "SNI 2847:2019"    # A: SNI 2847:2019 (follows ACI 318-14); shear and punching upper bounds for the gross-failure ratio
     allow_bending_MPa: {timber: 10, steel: 150, masonry: 0.25, stone: 1.0}   # est.
   compression:
     allow_MPa: {concrete: 10, masonry: 1.5, stone: 4.0, timber: 8.0, steel: 140}   # est.

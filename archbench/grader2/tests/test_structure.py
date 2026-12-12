@@ -830,6 +830,19 @@ def test_gap_to_the_terrain_within_the_grid_relief_is_not_verified(tmp_path, dro
     assert "terrain grid relief there" in c.detail
 
 
+@pytest.mark.parametrize("block,outcome", [(False, "NOT_VERIFIED"), (True, "FAIL")])
+def test_gap_to_an_element_under_it_is_exact_whatever_the_terrain_relief(tmp_path, block, outcome):
+    # a slab 0.4 m up over the uncertain grid cell: within the terrain band on its own; with a footing standing above
+    # the terrain under it, the gap is to the footing (0.3 m) and certain
+    site = _sloped_site(drop=0.6)
+    els = [el("S", "slab", "concrete", box(30.2, 30.2, 0.4, 31.8, 31.8, 0.6))]
+    if block:
+        els.append(el("B", "foundation", "concrete", box(30.0, 30.0, -0.5, 32.0, 32.0, 0.1)))
+    sub = write_submission(tmp_path, els, site)
+    c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
+    assert (c.outcome or ("FAIL" if c.passed is False else "PASS")) == outcome, c.detail
+
+
 def test_an_element_typed_other_carries_what_rests_on_it(tmp_path):
     # a plinth typed "other" in a material that is not structural, with a slab on it: the slab has a path (whether the
     # plinth is strong enough is a strength question)
@@ -936,3 +949,39 @@ def test_part_of_a_room_with_no_floor_drawn_is_not_measured_on_the_footing(tmp_p
     sub = write_submission(tmp_path, els, site, spaces=sp, levels=[{"id": "L0", "elevation": 0.4, "floor_to_floor": 3.0}])
     c = checks(sub, site, spec_for("city-lot-house"))["Floors above the flood"]
     assert c.outcome == "NOT_VERIFIED" and "no floor drawn" in c.detail, c.detail
+
+
+# ---------------------------------------------------------------- v5.2: gross ratios against the largest capacity
+@pytest.mark.parametrize("t,lo,hi", [(0.15, 0.55, 0.70), (0.30, 0.0, 0.2)])
+def test_shear_gross_ratio_uses_the_largest_resistance_the_code_allows(tmp_path, t, lo, hi):
+    # a slab carrying a heavy wall near its support fails one-way shear without shear reinforcement. Its reinforcement
+    # is not drawn: at least 0.2 m thick it may have links up to strut crushing (V_Rd,max); thinner, no links but up to
+    # 2% tension steel (V_Rd,c with rho 2%, about 0.63 of the value at 0.5%). The check still fails as drawn.
+    els = [el("WA", "wall", "concrete", box(20.0, 20, 0.0, 20.3, 24, 3.0)),
+           el("WB", "wall", "concrete", box(24.0, 20, 0.0, 24.3, 24, 3.0)),
+           el("SL", "slab", "concrete", box(20.0, 20, 3.0, 24.3, 24, 3.0 + t)),
+           el("BL", "wall", "concrete", box(21.0, 20, 3.0 + t, 22.5, 24, 15.0))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = find(checks(sub, site, spec_for("meadow-villa")), "Shear")
+    assert c.passed is False and c.value > 2.0 and lo * c.value < c.ratio < hi * c.value, (c.value, c.ratio, c.detail)
+
+
+def test_punching_gross_ratio_allows_shear_reinforcement(tmp_path):
+    # a flat slab on walls and one column with heavy blocks around the column head: punching fails without shear
+    # reinforcement (3.5), but with it (v_Rd,max at the column face, 2 x v_Rd,c with rho 2% at 2d) it is about 1.2
+    L, c0, t = 8.0, 24.0, 0.2
+    els = [el("C", "column", "concrete", box(c0 - 0.15, c0 - 0.15, 0, c0 + 0.15, c0 + 0.15, 3.0)),
+           el("W1", "wall", "concrete", box(20.0, 20.0, 0, 20.2, 20 + L, 3.0)),
+           el("W2", "wall", "concrete", box(20 + L - 0.2, 20.0, 0, 20 + L, 20 + L, 3.0)),
+           el("W3", "wall", "concrete", box(20.0, 20.0, 0, 20 + L, 20.2, 3.0)),
+           el("W4", "wall", "concrete", box(20.0, 20 + L - 0.2, 0, 20 + L, 20 + L, 3.0)),
+           el("SL", "slab", "concrete", box(20.0, 20.0, 3.0, 20 + L, 20 + L, 3.0 + t))]
+    for i, (dx, dy) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))):
+        x, y = c0 + dx, c0 + dy
+        els.append(el(f"B{i}", "wall", "concrete", box(x - 0.4, y - 0.4, 3.0 + t, x + 0.4, y + 0.4, 13.0 + t)))
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = find(checks(sub, site, spec_for("meadow-villa")), "Shear")
+    assert c.passed is False and c.value > 2.0 and c.ratio < 1.5, (c.value, c.ratio, c.detail)
+    assert "largest resistance with shear reinforcement" in c.detail

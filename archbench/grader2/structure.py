@@ -672,7 +672,11 @@ def _find_supports(M: _Model, ground_band=None) -> _Supports:
         tol_e = np.where(np.isin(M.types[qe[none]], SUBBASE_TYPES), max(tol_g, float(M.cfg.get("subbase_m", 0.25))),
                          tol_g)
         if ground_band is not None:
-            tol_e = np.maximum(tol_e, float(ground_band) + _terrain_relief_at(M, x, y))
+            # where a modelled element stands under the point above the terrain as drawn, the gap is to that element
+            # and exact: the band applies only where nothing modelled is under it
+            band_e = float(ground_band) + _terrain_relief_at(M, x, y)
+            band_e = np.where(_over_element(M, qc[none], qe[none], qz[none], g), 0.0, band_e)
+            tol_e = np.maximum(tol_e, band_e)
         on = np.nan_to_num(qz[none] - g, nan=np.inf) <= tol_e
         b = best[none]
         b[on] = GROUND
@@ -1756,11 +1760,13 @@ def _gap_below(M: _Model, k: int):
         i = int(np.argmin(gaps))
         best = (float(gaps[i]), M.ids[int(B[below][i])])
     x, y = M.xy(cells)
-    gg = z0 - M.ground_top(x, y)
+    gt = M.ground_top(x, y)
+    gg = z0 - gt
     rl = 0.0
     if np.isfinite(gg).any():
-        # the terrain point nearest within its grid uncertainty (gap less the relief of the nodes around it)
-        rel = _terrain_relief_at(M, x, y)
+        # the terrain point nearest within its grid uncertainty (gap less the relief of the nodes around it); no
+        # uncertainty where a modelled element stands under the point above the terrain
+        rel = np.where(_over_element(M, cells, np.full(len(cells), k), z0, gt), 0.0, _terrain_relief_at(M, x, y))
         i = int(np.nanargmin(gg - rel))
         if gg[i] < best[0]:
             best, rl = (float(gg[i]), "the terrain"), float(rel[i])
@@ -1791,6 +1797,21 @@ def _primary_floating(td: Takedown, cfg, g) -> list:
             prim = False
         if prim:
             out.append((k, load))
+    return out
+
+
+def _over_element(M: _Model, cells, owners, z0, g) -> np.ndarray:
+    """Per query cell: does another modelled element lie under it (top at or below z0 + contact tolerance) and stand
+    above the terrain as drawn there (top above g)? Buried elements do not count."""
+    cells = np.asarray(cells, np.int64)
+    out = np.zeros(len(cells), bool)
+    if not len(cells):
+        return out
+    q, kk = M.pairs(cells)
+    gq = np.nan_to_num(np.asarray(g, float), nan=-np.inf)[q]
+    hit = ((M.IE[kk] != np.asarray(owners)[q]) & (M.Z1[kk] <= np.asarray(z0, float)[q] + float(M.cfg["contact_tol_m"]))
+           & (M.Z1[kk] > gq))
+    out[q[hit]] = True
     return out
 
 
@@ -2282,14 +2303,73 @@ def _eff_depth(t):
     return np.maximum(0.8 * t, t - 0.04)
 
 
-def _vrdc_MPa(t, cfg):
+def _vrdc_MPa(t, cfg, rho=None):
     """Concrete shear resistance without shear reinforcement (EN 1992-1-1 6.2.2 (1), C_Rd,c = 0.18 / 1.5)."""
     st = cfg["strength"]
     fck = float(st["concrete_fck_MPa"])
     d = _eff_depth(t)
     k = np.minimum(2.0, 1.0 + np.sqrt(200.0 / np.maximum(d * 1000.0, 1.0)))
-    rho = float(st.get("rho_l", 0.005))
+    rho = float(st.get("rho_l", 0.005)) if rho is None else float(rho)
     return np.maximum(0.12 * k * (100.0 * rho * fck) ** (1.0 / 3.0), 0.035 * k ** 1.5 * fck ** 0.5)
+
+
+def _concrete_code(cfg) -> str:
+    """The governing concrete code, from strength.design_code: 'EC2' (EN 1992-1-1, the default), 'ACI318-19', or
+    'ACI318-14' (SNI 2847:2019 follows ACI 318-14)."""
+    c = str(cfg["strength"].get("design_code", "EN 1992-1-1")).upper().replace(" ", "")
+    if "SNI" in c or "318-14" in c:
+        return "ACI318-14"
+    if "ACI" in c or "318" in c:
+        return "ACI318-19"
+    return "EC2"
+
+
+def _v_upper_MPa(t, cfg):
+    """Largest one-way shear resistance (MPa on b d, design value) the governing code permits for a concrete section
+    whose reinforcement is not drawn (the most favourable reading; for the gross-failure ratio only). At least
+    `shear_links_min_t_m` (0.2 m; EN 1992-1-1 9.3.2 (1) allows no links in thinner slabs) thick: shear links up to the
+    strut-crushing limit (EN 1992-1-1 6.2.3 (3) V_Rd,max with cot theta 1, z 0.9 d, nu1 0.6 (1 - fck/250); ACI 318
+    22.5.1.2 phi (V_c,max + 0.66 sqrt f'c)). Thinner: the concrete alone with 2% tension steel (V_Rd,c; ACI 318-19
+    22.5.5.1 with the size effect; ACI 318-14 / SNI 2847 the 0.29 sqrt f'c upper bound)."""
+    st = cfg["strength"]
+    fck = float(st["concrete_fck_MPa"])
+    t = np.asarray(t, float)
+    d = _eff_depth(t)
+    sq = math.sqrt(fck)
+    code = _concrete_code(cfg)
+    if code == "EC2":
+        with_links = 0.9 * 0.6 * (1.0 - fck / 250.0) * (fck / 1.5) / 2.0
+        without = _vrdc_MPa(t, cfg, rho=0.02)
+    elif code == "ACI318-19":
+        with_links = 0.75 * (0.42 + 0.66) * sq
+        lam_s = np.minimum(1.0, np.sqrt(2.0 / (1.0 + 0.004 * d * 1000.0)))
+        without = 0.75 * np.minimum(0.66 * lam_s * 0.02 ** (1.0 / 3.0) * sq, 0.42 * sq)
+    else:
+        with_links = 0.75 * (0.29 + 0.66) * sq
+        without = np.full(t.shape, 0.75 * 0.29 * sq)
+    links = t >= float(st.get("shear_links_min_t_m", 0.20)) - 1e-9
+    return np.where(links, with_links, without)
+
+
+def _punch_upper_ratio(V, a, b, frac, beta, d, t, v_ed1, cfg) -> float:
+    """Punching utilisation against the largest resistance the governing code permits with shear reinforcement
+    (reinforcement is not drawn; for the gross-failure ratio only). EN 1992-1-1 6.4.5: the larger of
+    v_Ed,0 / v_Rd,max at the column face u0 (0.5 nu fcd, the 2004 value; interior 2 (a + b), edge c2 + 3d <= c2 + 2c1,
+    corner 3d <= a + b) and v_Ed / (k_max v_Rd,c) at the basic control perimeter (rho_l 2%, k_max 2.0). ACI 318 /
+    SNI 2847 headed shear studs: phi 0.66 sqrt f'c at the d/2 section. V kN, a, b, d, t m, v_ed1 MPa (at u1)."""
+    st = cfg["strength"]
+    fck = float(st["concrete_fck_MPa"])
+    c2, c1 = max(a, b), min(a, b)
+    interior, edge = frac > 0.9, frac > 0.6
+    if _concrete_code(cfg) == "EC2":
+        u0 = 2.0 * (a + b) if interior else (min(c2 + 3.0 * d, c2 + 2.0 * c1) if edge else min(3.0 * d, a + b))
+        vmax = 0.5 * 0.6 * (1.0 - fck / 250.0) * fck / 1.5
+        r0 = beta * V / (u0 * d) / 1000.0 / vmax
+        kmax = float(st.get("punching_kmax_upper", 2.0))
+        r1 = v_ed1 / (kmax * float(_vrdc_MPa(np.array(t), cfg, rho=0.02)))
+        return max(r0, r1)
+    b0 = 2.0 * (a + b) + 4.0 * d if interior else (c2 + 2.0 * c1 + 2.0 * d if edge else a + b + d)
+    return beta * V / (b0 * d) / 1000.0 / (0.75 * 0.66 * math.sqrt(fck))
 
 
 def _plate_groups(td: Takedown, cfg) -> list:
@@ -2457,7 +2537,8 @@ def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> 
             beta_p = 1.15 if frac > 0.9 else (1.4 if frac > 0.6 else 1.5)
             v_ed = beta_p * V / (frac * u1 * dd) / 1000.0
             v_rd = float(_vrdc_MPa(np.array(tt), cfg))
-            punch.append((v_ed / v_rd, M.els[col].id, V, v_ed, v_rd))
+            r_ub = _punch_upper_ratio(V, a_, b_, frac, beta_p, dd, tt, v_ed, cfg)
+            punch.append((v_ed / v_rd, M.els[col].id, V, v_ed, v_rd, r_ub))
             no_v |= np.hypot(cen[:, 0] - cx, cen[:, 1] - cy) < max(a_, b_) / 2 + 2 * dd
     out = {}
     first = True
@@ -2491,6 +2572,7 @@ def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> 
             d = _eff_depth(tk)
             mcap = float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * d * d
             vcap = _vrdc_MPa(tk, cfg) * 1000.0 * d
+            vcap_ub = _v_upper_MPa(tk, cfg) * 1000.0 * d
         else:
             Md, Vd, _ = acts["s"]
             f_b = float(st["allow_bending_MPa"].get(mat, 0.25)) * 1000.0
@@ -2498,13 +2580,16 @@ def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> 
                 mat, {"timber": 1.0, "steel": 90.0, "masonry": 0.1, "stone": 0.3}.get(mat, 0.1))) * 1000.0
             mcap = f_b * tk * tk / 6.0
             vcap = f_v * tk / 1.5
+            vcap_ub = vcap
         mu = Md[e] / np.maximum(mcap, 1e-9)
         vu = np.where(no_v[e], 0.0, Vd[e] / np.maximum(vcap, 1e-9))
+        vub = np.where(no_v[e], 0.0, Vd[e] / np.maximum(vcap_ub, 1e-9))
         if unsupported:
             mu = np.full(len(e), np.inf)
             vu = np.full(len(e), np.inf)
+            vub = np.full(len(e), np.inf)
         fin = Leff[np.isfinite(Leff)]
-        out[k] = {"util": util, "mutil": mu, "vutil": vu, "punch": punch if first else [],
+        out[k] = {"util": util, "mutil": mu, "vutil": vu, "vutil_ub": vub, "punch": punch if first else [],
                   "span_m": float(fin.max()) if len(fin) else float("inf"),
                   "wmax_mm": float(np.max((wc["self"] + wc["D"] + wc["L"] + wc["S"])[np.unique(e)]) * 1000.0),
                   "group": [M.els[x].id for x in members]}
@@ -2652,7 +2737,8 @@ def _span_rows(td: Takedown, cfg, only=None):
             for u in util.values():
                 okc &= u <= 1.0
             rows.append({"k": k, "role": role, "ok": okc, "util": util, "mutil": pr["mutil"][susp],
-                         "vutil": pr["vutil"][susp], "punch": pr["punch"], "sp": sp, "susp": susp,
+                         "vutil": pr["vutil"][susp], "vutil_ub": pr["vutil_ub"][susp], "punch": pr["punch"],
+                         "sp": sp, "susp": susp,
                          "wtot": sum(sp["comps"][c] for c in ("self", "D", "L", "S"))[susp], "method": "plate",
                          "span_m": pr["span_m"], "wmax_mm": pr["wmax_mm"], "group": pr["group"]})
             continue
@@ -2736,14 +2822,15 @@ def _span_outcome(name, items, tol, what, extra_nv=()):
     with a structural material and a finite robust value above 1 + tol in both readings; within tol of 1: not
     verified; failing as drawn but not as solid timber: not verified; an element that cannot be measured (no
     structural material, no span found, treads of a stacked stair with no clear span) and would govern: not verified.
-    The block-gross ratio is the largest `cert` of the elements that can govern."""
+    The block-gross ratio is the largest `cert` of the elements that can govern (`blk` where given: the same reading
+    against the largest capacity the design code allows for the section as drawn)."""
     # an element with no load path fails the load path check; its supports here are partial, so it cannot govern
     gov = [it for it in items if it["mat"] and it["g"] and it["n"] >= MIN_GOVERN_CELLS and math.isfinite(it["u"])
            and not it["nv"]]
     def eff(it):
         return min(it["u"], it["fav"]) if math.isfinite(it["fav"]) else it["u"]
     ratio = max([eff(it) for it in gov] + [0.0])
-    rblock = max([it["cert"] for it in gov if math.isfinite(it["cert"])] + [0.0])
+    rblock = max([it.get("blk", it["cert"]) for it in gov if math.isfinite(it.get("blk", it["cert"]))] + [0.0])
     rafter = [it for it in gov if it["u"] > tol and eff(it) <= tol]
     undet = [it for it in items if it["n"] >= MIN_GOVERN_CELLS and it["g"] and it["u"] > 1.0 and
              (not it["mat"] or not math.isfinite(it["u"]) or it["nv"])]
@@ -2810,7 +2897,7 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
             u, jj, ii = u[mask], jj[mask], ii[mask]
         return _robust(u, jj, ii, M.step, win) if len(u) else 0.0
 
-    def stats(key):
+    def stats(key, blk_key=None):
         items = []
         for r in rows:
             k = r["k"]
@@ -2829,8 +2916,15 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
                 rf = rob(r, uf, mask) if uf is not None and len(uf) == len(u) else rb
                 rc = rob(r, uc, mask) if uc is not None and len(uc) == len(u) else rf
                 mx = float(np.max(u if mask is None else u[mask]))
-                items.append({"u": rb, "id": el.id, "mat": el.smat, "g": bool(g[k]), "n": n_, "mx": mx, "fav": rf,
-                              "cert": rc, "nv": nv})
+                it_ = {"u": rb, "id": el.id, "mat": el.smat, "g": bool(g[k]), "n": n_, "mx": mx, "fav": rf,
+                       "cert": rc, "nv": nv}
+                if blk_key:
+                    # the same reading (certain demand, favourable build-up) against the largest capacity
+                    src_ = cert_rows.get(k) or fav_rows.get(k) or r
+                    ub = uvec(src_, blk_key)
+                    if ub is not None and len(ub) == len(u):
+                        it_["blk"] = min(rc, rob(r, ub, mask))
+                items.append(it_)
         items.sort(key=lambda t: -t["u"] if math.isfinite(t["u"]) else -1e18)
         return items
 
@@ -2845,6 +2939,8 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
                 t_ += f", {it['fav']:.2f} with the insulation against its timber read as solid timber"
             if math.isfinite(it["cert"]) and it["cert"] < min(u, it["fav"]) - 0.005:
                 t_ += f", {it['cert']:.2f} under the demand known for certain"
+            if "blk" in it and math.isfinite(it["blk"]) and it["blk"] < min(u, it["fav"], it["cert"]) - 0.005:
+                t_ += f", {it['blk']:.2f} against the largest resistance the code allows for the section"
             if it["nv"]:
                 t_ += f" [{it['nv']}]"
             if it["n"] < MIN_GOVERN_CELLS:
@@ -2857,6 +2953,13 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
     certain_txt = ("; under the demand the grader knows for certain (self-weight, area loads, what rests on it; not "
                    "what reaches it through side connections or treads resting on treads) and with insulation against "
                    "timber read as solid timber {:.2f} (the ratio for gross failure)")
+
+    code_ = {"EC2": "EN 1992-1-1", "ACI318-19": "ACI 318-19", "ACI318-14": "ACI 318-14 / SNI 2847:2019"}[
+        _concrete_code(cfg)]
+    shear_txt = certain_txt.replace(" {:.2f} (the ratio", (
+        " and, for concrete, against the largest resistance " + code_ + " allows for the section as drawn (its "
+        "reinforcement is not drawn: shear links up to the strut-crushing limit where at least 0.2 m thick, 2% tension "
+        "steel without links where thinner, shear reinforcement at column heads) {:.2f} (the ratio"))
 
     # deflection (score)
     it = stats("defl")
@@ -2889,27 +2992,29 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
         okV = sum(float(r["area"][r["vutil"] <= 1.0].sum()) for r in prow)
         punch = sorted((p for r in prow for p in r["punch"]), reverse=True)
         npass = sum(p[0] <= 1.0 for p in punch)
-        it = stats("vutil")
+        it = stats("vutil", "vutil_ub")
         kmax = float(cfg["strength"].get("punching_kmax", 1.5))
-        pc_ = {}
+        pc_, pcb_ = {}, {}
         for r in cert_rows.values():
             for p in r.get("punch") or []:
                 pc_[p[1]] = max(pc_.get(p[1], 0.0), float(p[0]))
+                pcb_[p[1]] = max(pcb_.get(p[1], 0.0), float(p[5]))
         pitems = [{"u": float(p[0]), "id": p[1], "mat": "concrete", "g": True, "n": MIN_GOVERN_CELLS,
                    "mx": float(p[0]), "fav": float(p[0]), "cert": min(float(p[0]), pc_.get(p[1], float(p[0]))),
-                   "nv": ""} for p in punch]
+                   "blk": min(float(p[5]), pcb_.get(p[1], float(p[5]))), "nv": ""} for p in punch]
         allit = sorted(it + pitems, key=lambda t: -t["u"] if math.isfinite(t["u"]) else -1e18)
         ratio, rblock, ok, oc, note = _span_outcome(names[2], allit, tol, "shear utilisation")
         oneway = max([x["u"] for x in it if x["mat"] and x["n"] >= MIN_GOVERN_CELLS and math.isfinite(x["u"])]
                      + [0.0])
         pmax = max([p[0] for p in punch] or [0.0])
         score = (okV / pa) * ((npass + 1) / (len(punch) + 1)) if pa > 0 else 1.0
-        d = (note + f"Worst robust utilisation {ratio:.2f}" + certain_txt.format(rblock) + ". "
+        d = (note + f"Worst robust utilisation {ratio:.2f}" + shear_txt.format(rblock) + ". "
              f"One-way shear of slabs without shear reinforcement (EN 1992-1-1 6.2.2, rho 0.5%) under "
              f"{_combo_text(cfg)}: {okV / max(pa, 1e-9):.1%} of the plate area within capacity, worst robust "
              + listing(it, 3)
              + (f". Punching at {len(punch)} column heads (EN 1992-1-1 6.4, control perimeter at 2d): "
-                f"{npass} pass; worst " + "; ".join(f"{c}: V {V:.0f} kN, v {v:.2f} MPa vs {vr:.2f}" for _, c, V, v, vr
+                f"{npass} pass; worst " + "; ".join(f"{c}: V {V:.0f} kN, v {v:.2f} MPa vs {vr:.2f}, {ub:.2f} of the "
+                                                     f"largest resistance with shear reinforcement" for _, c, V, v, vr, ub
                                                      in punch[:3]) if punch else ". No column heads under slabs."))
         # punching beyond what shear reinforcement can reach (k_max 1.5) or one-way shear failure needs a thicker
         # slab, a drop panel or a beam; punching between 1 and k_max needs shear reinforcement the drawings show

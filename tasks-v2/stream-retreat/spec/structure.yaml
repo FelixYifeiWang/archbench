@@ -58,6 +58,7 @@ structure:
       - {G: 1.2, Q: 0.5, S: 1.6}
     concrete_fck_MPa: 25
     concrete_k: 0.15
+    design_code: "ACI 318-19"       # A (IRC R301 -> ACI 318-19); shear and punching upper bounds for the gross-failure ratio
     allow_bending_MPa: {timber: 10, steel: 150, masonry: 0.25, stone: 1.0}   # est.
   compression:
     allow_MPa: {concrete: 10, masonry: 1.5, stone: 4.0, timber: 8.0, steel: 140}   # est.

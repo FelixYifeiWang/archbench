@@ -76,6 +76,7 @@ structure:
       - {G: 1.35, Q: 0.0, S: 0.0}
     concrete_fck_MPa: 25          # est.: C25/30
     concrete_k: 0.15              # M_Rd = 0.15 fck b d2 (singly reinforced, near the balanced limit)
+    design_code: "EN 1992-1-1"      # A (Eurocodes): EN 1992-1-1; shear and punching upper bounds for the gross-failure ratio
     allow_bending_MPa: {timber: 10, steel: 150, masonry: 0.25, stone: 1.0}   # est. allowable stresses
   compression:
     allow_MPa: {concrete: 10, masonry: 1.5, stone: 4.0, timber: 8.0, steel: 140}   # est. service stresses
