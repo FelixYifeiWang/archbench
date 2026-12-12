@@ -187,15 +187,18 @@ def test_task_specs_run_on_a_400_m2_house(tmp_path, task, origin, z0):
     for c in res:
         print(f"  {c.name:22s} {c.score:.2f}  {c.detail[:150]}")
     assert len(res) == len(spec["light"]["checks"])
-    assert not [c.name for c in res if c.detail.startswith("check failed")], [c.detail for c in res]
+    assert not [c.name for c in res if c.detail.startswith("check failed") or "check raised" in c.detail], \
+        [c.detail for c in res]
     assert dt < 240
 
 
 def test_exterior_door_opening_is_checked_for_rain(tmp_path):
     door = [Win("S", 2.0, 3.0, 0.0, 2.1, glazed=False)]
     site = StubSite(-6.9)
-    bare = grade(tmp_path / "a", room(wins=door), {"rain_shelter": {}}, site=site)["rain_shelter"]
-    eave = grade(tmp_path / "b", room(wins=door), {"rain_shelter": {}}, site=site, overhang={"S": 2.0})["rain_shelter"]
+    plan = {"L0": [[(22.0, 19.9), (23.0, 19.9)]]}
+    bare = grade(tmp_path / "a", room(wins=door), {"rain_shelter": {}}, site=site, doors=plan)["rain_shelter"]
+    eave = grade(tmp_path / "b", room(wins=door), {"rain_shelter": {}}, site=site, overhang={"S": 2.0},
+                 doors=plan)["rain_shelter"]
     assert "door of S01" in bare.detail and bare.score < 0.4, bare.detail
     assert eave.score > 0.8, eave.detail
 
@@ -238,3 +241,224 @@ def test_a_door_high_above_the_ground_is_no_escape(tmp_path):
     esc = grade(tmp_path / "a", room("bedroom", [DOOR_OUT]), {"escape_windows": {"doors": True}},
                 site=StubSite(ground=-3.0))["escape_windows"]
     assert esc.score == pytest.approx(0.0), esc.detail
+
+
+# ---------------------------------------------------------------- false-failure fixes 2026-12-12
+# A FAIL needs a verified shortfall; when the grader cannot be sure the outcome is NOT_VERIFIED (passed None).
+def _box(lo, hi):
+    import trimesh
+
+    return trimesh.creation.box(bounds=[lo, hi])
+
+
+def _nv(c):
+    return c.outcome == light.NV and c.passed is None and c.detail.startswith("not verified: ")
+
+
+def _fail(c):
+    return c.passed is False and c.outcome != light.NV
+
+
+HOUSE_GLAZING = {"glazing_ratio": {"mode": "house", "target": 1 / 6, "types": ["living"]}}
+
+
+def test_glass_behind_louvres_crossing_it_is_counted_and_tested_for_rain(tmp_path):
+    """A louvre screen 0.3 m in front of the window and slats running through the pane: louvres let light and air
+    through, and every facet of an exterior pane counts."""
+    fins = [("SCREEN", "other", _box([20.8, 19.47, 0.9], [24.2, 19.5, 3.1]), {})]
+    fins += [(f"SLAT{k}", "other", _box([21.0, 19.5, z], [24.0, 19.95, z + 0.04]), {}) for k, z in enumerate((1.6, 2.0, 2.4))]
+    c = grade(tmp_path / "a", room(wins=[SOUTH_1_5]), {**HOUSE_GLAZING, "rain_shelter": {}}, site=StubSite(-6.9),
+              extras=fins)
+    assert c["glazing_ratio"].value == pytest.approx(0.2, abs=0.01), c["glazing_ratio"].detail
+    assert "G_S01_0" in c["rain_shelter"].detail, c["rain_shelter"].detail
+
+
+def test_a_thick_glass_box_counts_its_pane_face_only(tmp_path):
+    hole = Win("S", 1.25, 3.75, 0.9, 2.5, glazed=False)
+    pane = ("GBOX", "glazing", _box([21.25, 19.6, 1.2], [23.75, 20.0, 2.8]), {"glass": "double", "openable": 0.5})
+    c = grade(tmp_path / "a", room(wins=[hole]), HOUSE_GLAZING, extras=[pane])["glazing_ratio"]
+    assert c.value == pytest.approx(0.2, abs=0.01), c.detail       # 2.5 x 1.6 m over 20 m2; edges not counted
+
+
+def test_glass_on_an_uncut_wall_is_not_counted_and_the_room_is_not_verified(tmp_path):
+    pane = ("GOUT", "glazing", _box([21.25, 19.73, 1.2], [23.75, 19.75, 2.8]), {"glass": "double", "openable": 0.5})
+    c = grade(tmp_path / "a", room(), {"glazing_ratio": {"target": 0.1}}, extras=[pane])["glazing_ratio"]
+    assert c.value == pytest.approx(0.0) and _nv(c) and "uncut wall" in c.detail, c.detail
+
+
+def test_internal_glass_is_not_counted_and_the_room_fails(tmp_path):
+    pane = ("GIN", "glazing", _box([21.0, 21.0, 0.5], [21.02, 23.0, 2.5]), {"glass": "double", "openable": 0.5})
+    c = grade(tmp_path / "a", room(), {"glazing_ratio": {"target": 0.1}}, extras=[pane])["glazing_ratio"]
+    assert c.value == pytest.approx(0.0) and _fail(c), c.detail
+
+
+OPEN_E = Win("E", 0.0, 4.0, 0.0, 2.6, glazed=False)       # the whole east side open (a 0.1 m head left)
+OPEN_W = Win("W", 0.0, 4.0, 0.0, 2.6, glazed=False)
+
+
+def _open_pair(a_wins, b_wins, open_b=True):
+    a = RoomBox("S01", "living", 20.0, 20.0, 25.0, 24.0, windows=[*a_wins, OPEN_E])
+    b = RoomBox("S02", "dining", 25.1, 20.0, 29.7, 24.0, windows=[*b_wins, *([OPEN_W] if open_b else [])])
+    return [a, b]
+
+
+def test_a_room_open_to_its_neighbour_shares_its_glazing(tmp_path):
+    """IRC R303.2: the dining room has no window of its own but is open to the living room."""
+    chk = {"glazing_ratio": {"target": 0.1, "types": ["living", "dining"]}}
+    open_ = grade(tmp_path / "a", _open_pair([SOUTH_1_5], []), chk)["glazing_ratio"]
+    shut = grade(tmp_path / "b", _open_pair([SOUTH_1_5], [], open_b=False), chk)["glazing_ratio"]
+    assert open_.score == pytest.approx(1.0) and "with the open room(s)" in open_.detail, open_.detail
+    assert _fail(shut), shut.detail
+
+
+def test_cross_ventilation_through_the_open_room_next_door(tmp_path):
+    chk = {"cross_ventilation": {"types": ["living", "dining"]}}
+    north = [Win("N", 1.0, 3.0, 0.9, 2.1)]
+    open_ = grade(tmp_path / "a", _open_pair([SOUTH_1_5], north), chk)["cross_ventilation"]
+    shut = grade(tmp_path / "b", _open_pair([SOUTH_1_5], north, open_b=False), chk)["cross_ventilation"]
+    assert open_.score == pytest.approx(1.0), open_.detail
+    assert _fail(shut), shut.detail
+
+
+NB = [{"id": "nb", "windows": [{"id": "w", "center": [22.5, 32.0, 1.8], "width": 1.4, "height": 1.4,
+                                "normal": [0, -1, 0], "room": "bedroom"}]}]
+DOOR_N = Win("N", 2.0, 2.9, 0.0, 2.1, glazed=False)      # a door hole facing the neighbour
+
+
+def test_privacy_doorway_is_shut_when_the_plan_draws_a_door(tmp_path):
+    chk, site = {"privacy": {"types": ["bedroom"]}}, StubSite(-6.9, neighbours=NB)
+    gap = grade(tmp_path / "a", room("bedroom", [DOOR_N]), chk, site=site)["privacy"]
+    door = grade(tmp_path / "b", room("bedroom", [DOOR_N]), chk, site=site,
+                 doors={"L0": [[(22.0, 24.1), (22.9, 24.1)]]})["privacy"]
+    assert _fail(gap), gap.detail                                   # an open passage: seen
+    assert door.score == pytest.approx(1.0) and "1 doorways" in door.detail, door.detail
+
+
+def test_privacy_door_leaf_and_obscure_glass_block_the_view(tmp_path):
+    chk, site = {"privacy": {"types": ["bedroom"]}}, StubSite(-6.9, neighbours=NB)
+    leaf = ("D1", "door", _box([22.0, 24.08, 0.3], [22.9, 24.12, 2.4]), {})
+    door = grade(tmp_path / "a", room("bedroom", [DOOR_N]), chk, site=site, extras=[leaf])["privacy"]
+    frosted = grade(tmp_path / "b", room("bedroom", [Win("N", 1.0, 4.0, 0.6, 2.4, meta={"obscure": True})]), chk,
+                    site=site)["privacy"]
+    assert door.score == pytest.approx(1.0), door.detail
+    assert frosted.score == pytest.approx(1.0) and "1 obscure panes" in frosted.detail, frosted.detail
+
+
+CEIL = {"ceiling_height": {"rules": [{"types": ["living"], "min": 2.5}, {"types": ["storage"], "min": 2.2}],
+                           "beam_min": 2.1}}
+
+
+def test_ceiling_ignores_other_elements_below_it(tmp_path):
+    shelf = ("SHELF", "other", _box([21.0, 21.0, 1.8], [22.0, 22.0, 1.9]), {})
+    c = grade(tmp_path / "a", room(), CEIL, extras=[shelf])["ceiling_height"]
+    assert c.score == pytest.approx(1.0) and c.passed is not False and c.outcome != light.NV, c.detail
+
+
+def test_a_wall_downstand_across_the_room_keeps_the_beam_rule(tmp_path):
+    low = ("DS1", "wall", _box([20.0, 21.75, 2.3], [25.0, 22.25, 3.0]), {})      # 2.0 m clear < 2.1 m
+    high = ("DS1", "wall", _box([20.0, 21.75, 2.5], [25.0, 22.25, 3.0]), {})     # 2.2 m clear
+    c1 = grade(tmp_path / "a", room(), CEIL, extras=[low])["ceiling_height"]
+    c2 = grade(tmp_path / "b", room(), CEIL, extras=[high])["ceiling_height"]
+    assert _fail(c1) and "beam or downstand DS1" in c1.detail, c1.detail
+    assert c2.score == pytest.approx(1.0) and c2.outcome != light.NV, c2.detail
+
+
+def _wall_with_door(head):
+    import trimesh
+
+    parts = [_box([20.0, 21.7, 0.3], [22.0, 22.3, 3.0]), _box([23.0, 21.7, 0.3], [25.0, 22.3, 3.0]),
+             _box([22.0, 21.7, 0.3 + head], [23.0, 22.3, 3.0])]
+    return ("IW", "wall", trimesh.util.concatenate(parts), {})
+
+
+def test_an_opening_head_in_a_wall_is_held_to_door_headroom(tmp_path):
+    ok = grade(tmp_path / "a", room(), CEIL, extras=[_wall_with_door(2.0)])["ceiling_height"]
+    low = grade(tmp_path / "b", room(), CEIL, extras=[_wall_with_door(1.8)])["ceiling_height"]
+    assert ok.score == pytest.approx(1.0) and ok.outcome != light.NV, ok.detail
+    assert _fail(low) and "door head IW" in low.detail, low.detail
+
+
+def test_ceiling_of_an_unroofed_room_is_not_verified(tmp_path):
+    c = grade(tmp_path / "a", room(), CEIL, roof=False)["ceiling_height"]
+    assert _nv(c) and "open to the sky" in c.detail, c.detail
+
+
+def test_a_stair_in_a_room_is_skipped_but_a_cupboard_under_it_is_measured(tmp_path):
+    flight = ("ST1", "stair", _box([19.9, 19.9, 1.8], [21.4, 24.1, 2.0]), {})       # 1.5 m above the floor
+    living = grade(tmp_path / "a", room(), CEIL, extras=[flight])["ceiling_height"]
+    cup = [RoomBox("S05", "storage", 20.0, 20.0, 21.3, 24.0)]
+    under = grade(tmp_path / "b", cup, CEIL, extras=[flight])["ceiling_height"]
+    assert living.score == pytest.approx(1.0) and living.outcome != light.NV, living.detail
+    assert _fail(under) and "ST1" in under.detail, under.detail
+
+
+def test_ceiling_height_is_measured_from_the_floor_drawn(tmp_path):
+    raised = ("RF", "slab", _box([20.0, 20.0, 0.3], [25.0, 24.0, 0.6]), {})        # 0.3 m raised floor: 2.4 m clear
+    c = grade(tmp_path / "a", room(), CEIL, extras=[raised])["ceiling_height"]
+    assert _fail(c), c.detail
+
+
+def test_ceiling_with_no_floor_drawn_is_not_failed(tmp_path):
+    rule = {"ceiling_height": {"rules": [{"types": ["living"], "min": 2.8}]}}       # 2.7 m from the level
+    c = grade(tmp_path / "a", room(), rule, floor=False, site=StubSite(ground=-3.0))["ceiling_height"]
+    assert _nv(c) and "no floor is drawn" in c.detail, c.detail
+
+
+def test_a_room_not_drawn_on_the_plan_is_not_verified(tmp_path):
+    chk = {"glazing_ratio": {"target": 0.1, "types": ["bedroom"]}}
+    c = grade(tmp_path / "a", room("bedroom", [SOUTH_1_5]), chk, undrawn=[("S09", "bedroom", 12.0)])["glazing_ratio"]
+    assert _nv(c) and "S09" in c.detail, c.detail
+
+
+def test_untyped_model_nodes_turn_a_shortfall_into_not_verified(tmp_path):
+    lump = ("mystery", _box([40.0, 40.0, 0.0], [50.0, 50.0, 3.0]))
+    c = grade(tmp_path / "a", room(), {"glazing_ratio": {"target": 0.1}}, undeclared=[lump])["glazing_ratio"]
+    assert _nv(c) and "not named by element id" in c.detail, c.detail
+
+
+def test_daylight_within_ten_percent_of_the_target_is_not_verified(tmp_path):
+    site = StubSite()
+    sub = load_submission(build_house(tmp_path, room(wins=[SOUTH_1_5])), site)
+
+    def daylight(target):
+        spec = {"light": {"checks": {"daylight": {"median_target": target, "title": "daylight"}}}}
+        return light.run(sub, site, spec)[0]
+
+    m = daylight(1.0).value
+    assert m > 0.5
+    assert _nv(daylight(m / 0.95)), daylight(m / 0.95).detail
+    assert _fail(daylight(m / 0.8)), daylight(m / 0.8).detail
+
+
+def test_a_check_that_raises_is_not_verified(tmp_path, monkeypatch):
+    def boom(ctx, p):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setitem(light.CHECKS, "roof_cover", boom)
+    c = grade(tmp_path / "a", room(), {"roof_cover": {}})["roof_cover"]
+    assert _nv(c) and "check raised RuntimeError" in c.detail, c.detail
+
+
+def test_low_sill_window_with_a_fixed_lower_pane_needs_no_guard(tmp_path):
+    w = Win("S", 1.0, 4.0, 0.3, 2.4, meta={"fixed_lower_pane": True})
+    r = [RoomBox("S02", "bedroom", 20.0, 20.0, 25.0, 24.0, level="L1", windows=[w])]
+    c = grade(tmp_path / "a", r, {"low_sill_guards": {}}, levels={"L0": 0.3, "L1": 3.5})["low_sill_guards"]
+    assert c.score == pytest.approx(1.0) and "1 with guard or fixed-pane metadata" in c.detail, c.detail
+
+
+def test_escape_evidence_and_undrawn_bedrooms(tmp_path):
+    dark = grade(tmp_path / "a", room("bedroom"), {"escape_windows": {}})["escape_windows"]
+    assert _fail(dark) and "no glazing within 3 m" in dark.detail, dark.detail
+    ok = [Win("S", 1.0, 2.2, 0.6, 1.8)]
+    miss = grade(tmp_path / "b", room("bedroom", ok), {"escape_windows": {}},
+                 undrawn=[("S09", "bedroom", 12.0)])["escape_windows"]
+    assert _nv(miss) and "S09" in miss.detail, miss.detail
+
+
+def test_a_mostly_sheltered_opening_with_no_door_drawn_is_not_verified(tmp_path):
+    door, site = [Win("S", 2.0, 3.0, 0.0, 2.1, glazed=False)], StubSite(-6.9)
+    gap = grade(tmp_path / "a", room(wins=door), {"rain_shelter": {}}, site=site, overhang={"S": 1.4})["rain_shelter"]
+    drawn = grade(tmp_path / "b", room(wins=door), {"rain_shelter": {}}, site=site, overhang={"S": 1.4},
+                  doors={"L0": [[(22.0, 19.9), (23.0, 19.9)]]})["rain_shelter"]
+    assert _nv(gap) and "no door drawn" in gap.detail, gap.detail
+    assert _fail(drawn), drawn.detail

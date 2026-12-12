@@ -22,6 +22,7 @@ class Win:
     head: float
     openable: float = 0.5
     glazed: bool = True       # False: an open door or window hole without glass
+    meta: dict = field(default_factory=dict)     # extra element metadata for the pane (e.g. obscure, guard)
 
 
 @dataclass
@@ -76,11 +77,15 @@ def _wall(r: RoomBox, side, z, t):
     return trimesh.util.concatenate(parts)
 
 
-def build_house(out: Path, rooms, levels=None, t=0.2, roof=True, overhang=None, extras=(), doors=None):
+def build_house(out: Path, rooms, levels=None, t=0.2, roof=True, overhang=None, extras=(), doors=None, undrawn=(),
+                undeclared=(), floor=True):
     """Write model.glb, design.json and plans/<level>.dxf; return the output folder.
 
     levels: {level id: floor elevation}; overhang: {side: metres the roof slab sticks out};
-    extras: (id, type, trimesh, meta) added as they are; doors: {level id: [door lines on the plan]}.
+    extras: (id, type, trimesh, meta) added as they are; doors: {level id: [door lines on the plan]};
+    undrawn: (space id, type, area m2) declared in design.json but not drawn on any plan; undeclared: (node name,
+    trimesh) in model.glb but not listed as elements (typed from the name, else 'other'); floor: False leaves out
+    the rooms' floor slabs.
     """
     import ezdxf
     import trimesh
@@ -100,24 +105,30 @@ def build_house(out: Path, rooms, levels=None, t=0.2, roof=True, overhang=None, 
         z = levels[r.level]
         lo = [r.x0 - t, r.y0 - t]
         hi = [r.x1 + t, r.y1 + t]
-        add(f"F_{r.id}", "slab", _box([*lo, z - 0.25], [*hi, z]))
+        if floor:
+            add(f"F_{r.id}", "slab", _box([*lo, z - 0.25], [*hi, z]))
         for side in "NSEW":
             add(f"W_{r.id}_{side}", "wall", _wall(r, side, z, t))
         for k, w in enumerate(w for w in r.windows if w.glazed):
             add(f"G_{r.id}_{k}", "glazing", _uv_box(r, w.side, w.u0, w.u1, w.sill, w.head, z, t, t / 2 - 0.01, t / 2 + 0.01),
-                glass="double", openable=w.openable)
+                **{"glass": "double", "openable": w.openable, **w.meta})
         if roof:
             rl = [lo[0] - overhang.get("W", 0), lo[1] - overhang.get("S", 0)]
             rh = [hi[0] + overhang.get("E", 0), hi[1] + overhang.get("N", 0)]
             add(f"R_{r.id}", "roof", _box([*rl, z + r.h], [*rh, z + r.h + 0.25]))
     for eid, typ, mesh, meta in extras:
         add(eid, typ, mesh, **meta)
+    for name, mesh in undeclared:
+        scene.add_geometry(mesh, node_name=name, geom_name=name)
     scene.export(out / "model.glb")
 
+    first = next(iter(levels))
     design = {
         "levels": [{"id": k, "name": k, "elevation": v, "floor_to_floor": 3.2} for k, v in levels.items()],
         "spaces": [{"id": r.id, "name": r.name or r.type, "type": r.type, "level": r.level, "user": r.user,
-                    "area_m2": round((r.x1 - r.x0) * (r.y1 - r.y0), 2)} for r in rooms],
+                    "area_m2": round((r.x1 - r.x0) * (r.y1 - r.y0), 2)} for r in rooms]
+        + [{"id": sid, "name": typ, "type": typ, "level": first, "user": "family", "area_m2": a}
+           for sid, typ, a in undrawn],
         "elements": elements,
     }
     (out / "design.json").write_text(json.dumps(design, indent=1))
