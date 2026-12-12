@@ -26,6 +26,11 @@ Outcomes are PASS, FAIL, NOT_VERIFIED, NOT_APPLICABLE. A module sets NOT_VERIFIE
 limit). NOT_VERIFIED and NOT_APPLICABLE never block and are left out of the score: acceptance rests only on what the
 design shows and what the model was told. A check missing from the table is scored under its own severity and never
 blocks.
+
+One exception, incomplete evidence: a blocking check that cannot decide because the design leaves out what the delivery
+contract asks for (a design.json entry and type for every model node, a material for every element, an A-ROOM polygon
+for every space, the space built in the model) is a failure of the design, not an uncertainty of the grader. It is
+FAIL and blocks (block-gross included), with the reason in admission["incomplete"].
 """
 from __future__ import annotations
 
@@ -50,6 +55,21 @@ SEVERITIES = ("not-verified", "not-applicable", "excluded", "project")   # sever
 
 # A pass on absence that is not evidence: nothing found to check because the submission does not provide it.
 NO_EVIDENCE = (("columns and walls", "no loaded columns or walls"),)
+
+# Not-verified reasons that come from content the contract requires and the design left out (tasks-v2/_shared/
+# contract.md: one design.json entry with a type and a material for every model node; an A-ROOM polygon for every
+# space). Phrases as the modules write them; a grader-side uncertainty (tolerance bands, ambiguous readings, raster
+# limits, a search that is not a proof) never matches.
+INCOMPLETE = ("not drawn (no room polygon)", "nothing built inside its polygon", "rooms not drawn on the plan",
+              "no rooms drawn", "no interior room polygons", "no spaces in design.json", "no structural material",
+              "typed other", "typed 'other'", "not named by element id", "no columns or walls in the model",
+              "has no floor drawn")
+
+
+def incomplete(reason: str) -> str | None:
+    """The phrase of `reason` that marks content the design left out, or None."""
+    r = (reason or "").lower()
+    return next((p for p in INCOMPLETE if p in r), None)
 
 
 def by_name(c: Check) -> bool:
@@ -125,7 +145,7 @@ def blocks(c: Check) -> bool:
     """Does this check's failure reject the design?"""
     if c.outcome != "FAIL" or c.severity not in ("life-safety", "code"):
         return False
-    if c.disposition == "block":
+    if c.disposition == "block" or (c.disposition == "block-gross" and (c.admission or {}).get("incomplete")):
         return True
     if c.disposition == "block-gross":
         f = float((c.admission or {}).get("gross_factor", GROSS_FACTOR))
@@ -170,6 +190,9 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
             c.severity = "info"
         elif raw == "NOT_APPLICABLE":
             c.severity = "not-applicable"
+        elif raw == "NOT_VERIFIED" and decision in ("block", "block-gross") and incomplete(_reason(c)):
+            c.outcome, c.severity, c.passed = "FAIL", cat, False
+            c.admission["incomplete"] = _reason(c)
         elif raw == "NOT_VERIFIED":
             c.severity, c.passed = "not-verified", None
             c.admission["not_verified"] = _reason(c)
@@ -185,6 +208,8 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
         "outcomes": counts,
         "blocking_failures": [c.name for c in live if blocks(c)],
         "conditions": [c.name for c in live if c.outcome == "FAIL" and not blocks(c)],
+        "incomplete": [{"check": c.name, "reason": c.admission["incomplete"]} for c in live
+                       if (c.admission or {}).get("incomplete")],
         "not_verified": [{"check": c.name, "reason": c.admission.get("not_verified", "")}
                          for c in live if c.outcome == "NOT_VERIFIED"],
         "dropped": [{"check": c.name, "outcome": c.outcome, "reason": c.admission.get("reason", "")}

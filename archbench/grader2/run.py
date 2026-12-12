@@ -135,7 +135,10 @@ def review_v5(checks: list) -> dict:
                 kind = "blocking" if safety_gate.blocks(c) else "condition"
                 n["blocking" if kind == "blocking" else "conditions"] += 1
                 text = c.detail[:400]
-                if c.disposition == "block-gross" and c.ratio is not None:
+                if (c.admission or {}).get("incomplete"):
+                    text = ("incomplete: the design does not give what the delivery contract asks for, so this "
+                            "cannot be checked: " + c.admission["incomplete"])
+                elif c.disposition == "block-gross" and c.ratio is not None:
                     text = f"worst element at {c.ratio:.2f} x the limit (rejects at {c.admission.get('gross_factor', 2.0):g} x). " + text
                 comments.append({"severity": kind, "category": sev, "group": c.group, "clause": c.name,
                                  "source": c.source, "text": text[:420]})

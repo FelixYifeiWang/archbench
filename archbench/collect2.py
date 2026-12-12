@@ -89,7 +89,7 @@ def _trim_checks(report: dict) -> list[dict]:
                     **({"disposition": c["disposition"]} if c.get("disposition") else {}),
                     **({"ratio": c["ratio"]} if isinstance(c.get("ratio"), (int, float)) else {}),
                     **({"admission": {k: str(adm[k])[:240] for k in (
-                        "told", "measured", "serious", "threshold", "reason", "not_verified", "gross_factor",
+                        "told", "measured", "serious", "threshold", "reason", "not_verified", "incomplete", "gross_factor",
                         "source", "clause", "diagnostic") if adm.get(k) not in (None, "")}} if adm else {})})
     return out
 
@@ -159,7 +159,7 @@ def trial_record(tdir: Path, job: str, web: Path) -> dict | None:
         "rules": report.get("rules"),
         "review": None if infra else _trim_review(report.get("review")),
         "safety": None if infra or not report.get("safety") else {
-            k: report["safety"].get(k) for k in ("outcomes", "blocking_failures", "conditions", "not_verified",
+            k: report["safety"].get(k) for k in ("outcomes", "blocking_failures", "conditions", "not_verified", "incomplete",
                                                  "dropped", "verified_failures", "pass_withheld")
             if report["safety"].get(k) is not None},
         "components": report.get("components", {}),

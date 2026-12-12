@@ -83,6 +83,39 @@ def test_a_check_the_module_could_not_decide_never_blocks_and_is_not_scored():
     assert s["not_verified"] == [{"check": nv.name, "reason": "the edge runs along a joint the raster cannot resolve"}]
 
 
+@pytest.mark.parametrize("name,group,detail", [
+    ("Load path to the ground", "structure", "not verified: E01, E02 have no structural material in design.json"),
+    ("Guards at drops", "walk", "not verified: no rooms drawn on the plan"),
+    ("escape windows", "light", "not verified: BED1 not drawn (no room polygon)"),
+])
+def test_a_blocking_check_the_design_left_no_evidence_for_rejects(name, group, detail):
+    nv = ls(name, group=group, score=0.0, detail=detail)
+    s, rv, _, _ = graded([nv, code(), brief()])
+    assert nv.outcome == "FAIL" and nv.passed is False and nv.admission["incomplete"] == detail.split(": ", 1)[1]
+    assert rv["verdict"] == "rejected" and s["blocking_failures"] == [name] and s["not_verified"] == []
+    text = next(c["text"] for c in rv["comments"] if c["clause"] == name)
+    assert text.startswith("incomplete: the design does not give what the delivery contract asks for")
+
+
+def test_a_gross_only_check_the_design_left_no_evidence_for_rejects_without_a_ratio():
+    nv = ls("Columns and walls in compression", score=0.0, detail="not verified: no columns or walls in the model")
+    s, rv, _, _ = graded([ls("Load path to the ground"), nv, code(), brief()])
+    assert nv.outcome == "FAIL" and nv.ratio is None and rv["verdict"] == "rejected"
+    assert s["incomplete"] == [{"check": nv.name, "reason": "no columns or walls in the model"}]
+
+
+@pytest.mark.parametrize("decision_check,detail", [
+    ("glazing ratio", "not verified: no room polygons to measure"),                       # score, not blocking
+    ("Guards at drops", "not verified: the edge lies within the 0.15 m tolerance band"),  # grader-side doubt
+    ("Load path to the ground", "structural model failed: ValueError"),                    # grader error
+])
+def test_an_undecided_check_rejects_only_when_blocking_and_the_design_left_the_evidence_out(decision_check, detail):
+    group = {"Guards at drops": "walk", "glazing ratio": "light"}.get(decision_check, "structure")
+    nv = ls(decision_check, group=group, score=0.0, detail=detail)
+    _, rv, _, _ = graded([nv, code(), brief()])
+    assert nv.outcome == "NOT_VERIFIED" and rv["verdict"] == "approved" and "incomplete" not in nv.admission
+
+
 def test_a_detail_starting_not_verified_is_read_as_not_verified():
     c = code("glazing ratio", "light", score=0.0)
     c.detail = "not verified: no room polygons to measure"
