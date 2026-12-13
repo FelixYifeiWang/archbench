@@ -1,0 +1,104 @@
+{
+  "id": "updated-metrics-2026-12-11",
+  "status": "Implemented in grader v4.0; every published result regraded under it on 2026-12-11",
+  "results_regraded": true,
+  "grader_version": "4.0",
+  "implementation": {"life_safety": "archbench/grader2/safety.py with tasks-v2/<project>/spec/safety.yaml", "drawings": "archbench/grader2/drawings.py", "previous_results": "https://felixyifeiwang.github.io/archbench/v3.1/"},
+  "scope": "Drawing and life-safety rules only. Existing code and brief metrics and category weights are unchanged.",
+  "category_weights": {"life-safety": 0.4, "code": 0.2, "brief": 0.3, "drawings": 0.1},
+  "drawings": {
+    "weight_within_total": 0.1,
+    "metrics": [
+      {
+        "id": "spatial_information_completeness",
+        "name": "Spatial Information Completeness",
+        "weight": 0.2,
+        "measurement": "Verify one correctly identified plan per floor. Measure coverage of required walls, columns, openings, stairs and fixed fixtures. Room labels alone do not count as geometric representation. Derive required content from the brief, declared design and model together; an element missing from both drawing and model cannot receive consistency credit."
+      },
+      {
+        "id": "cut_and_projection_semantics",
+        "name": "Cut and Projection Semantics",
+        "weight": 0.2,
+        "measurement": "Classify elements as cut, visible beyond the cut, or overhead/hidden from model geometry. Measure whether line weights, fills, hatches and line types express those states under a declared convention. Cut entities must be distinguishable from projected entities. Accept equivalent conventions; solid black fill is not mandatory and line weight does not by itself identify load-bearing structure."
+      },
+      {
+        "id": "geometric_fidelity",
+        "name": "Geometric Fidelity",
+        "weight": 0.2,
+        "measurement": "Compare drawing geometry with model-derived cuts. Measure boundary precision/recall and errors in wall thickness, column dimensions, opening widths and positions. Both missing and extra geometry reduce the score. Set scale-dependent tolerances before evaluation. Wall thickness is the separation of wall faces, not the plotted stroke width."
+      },
+      {
+        "id": "architectural_symbol_correctness",
+        "name": "Architectural Symbol Correctness",
+        "weight": 0.15,
+        "measurement": "Check whether door swings, glazing, stair treads and direction arrows, ramps and guards correctly represent their associated elements. Measure symbol coverage, placement and agreement with actual openings and circulation geometry, not merely the presence of an entity on a named layer."
+      },
+      {
+        "id": "cross_view_consistency",
+        "name": "Cross-View Consistency",
+        "weight": 0.15,
+        "measurement": "Check agreement across plans, sections, model and design.json: room identities, section locations, floor elevations, slabs, roofs, ground and foundations. Sections must correspond to declared cut locations, rather than only resembling the model's overall height range."
+      },
+      {
+        "id": "annotation_and_legibility",
+        "name": "Annotation and Legibility",
+        "weight": 0.1,
+        "measurement": "Verify required room labels, dimensions, levels, scales and section references. Measure annotation accuracy, text overlap, obstruction of essential geometry and readability at the specified output scale. Use source drawing files and the submitted plotted output, not the website thumbnail."
+      }
+    ],
+    "scoring": "Score each metric from 0 to 1 and combine using its fixed weight within Drawing. Mark genuinely inapplicable subchecks explicitly and renormalize only within their metric. Missing required design content scores zero; unavailable measurement evidence is NOT_VERIFIED and must be disclosed with coverage. Do not present a complete revised Drawing score until all six metrics are implemented and assessed."
+  },
+  "life_safety": {
+    "basis": "Current rules for new residential designs in each brief's declared location",
+    "admission_requirements": [
+      "Verify the jurisdiction, intended building use, new-build status and applicable code edition and amendments.",
+      "Record the authoritative source, exact clause, native units, threshold, applicability and exceptions for each retained requirement.",
+      "Verify every site-dependent input against location-matched evidence: parcel/coordinates, survey datum, geotechnical report, hazard report or flood study.",
+      "Do not treat a number written into the brief, a general regional value or an engineering estimate as independent evidence of the exact site's conditions.",
+      "Validate the measurement implementation and structural assumptions separately from rule provenance."
+    ],
+    "dispositions": {
+      "KEEP": "Use only sourced clauses whose jurisdiction, scope and required inputs match the project.",
+      "DO_NOT_IMPORT": "Do not transfer another project's thresholds. Determine the destination project's own applicable requirements.",
+      "EXCLUDE_UNVERIFIED": "Remove unsupported or conflicting thresholds from life-safety scoring, retaining the reason and the diagnostic in the report.",
+      "PROJECT_ONLY": "Record client-added constraints separately as project requirements; they do not become independently verified law or universal safety conditions. Existing code and brief scores are not silently reassigned by this specification."
+    },
+    "projects": {
+      "city-lot-house": {
+        "location": "Bandung, Indonesia",
+        "rule_basis": "Verify applicable SNI and current local requirements; published provenance identifies several limits as project standards or estimates.",
+        "excluded_until_verified": ["CPT-derived soil capacities and strata", "Exact seismic site class and spectra", "Street flood and safe-floor elevations", "Fixed wall-area, stiffness and diaphragm proxies without a verified applicable clause and method"],
+        "project_only": ["Unsourced stair and guard thresholds from Part B"],
+        "do_not_import": ["French low-window thresholds", "Pennsylvania egress thresholds", "Stream cantilever backspan and cliff restrictions"]
+      },
+      "meadow-villa": {
+        "location": "Poissy, France",
+        "rule_basis": "Use sourced French residential guard requirements and applicable current standards with their exceptions. Detailed NF P01-012 provisions require the current edition; catalogue existence is insufficient.",
+        "excluded_until_verified": ["Borehole-derived soil capacities and strata", "Site wind and snow inputs", "Parcel-specific hazard exemptions", "Detailed guard rules without current normative verification"],
+        "project_only": ["Unsourced stair and ramp thresholds from Part B"],
+        "do_not_import": ["Bandung earthquake proxies", "Pennsylvania escape-window thresholds", "Stream cantilever backspan and cliff restrictions"]
+      },
+      "stream-retreat": {
+        "location": "Stewart Township, Pennsylvania, USA",
+        "rule_basis": "Use Pennsylvania-adopted 2021 IRC provisions and state amendments, including applicable stair, guard and egress clauses. Emergency escape checks must allow permitted alternatives and exceptions; do not require a window indiscriminately.",
+        "excluded_until_verified": ["Site bearing-pressure values and their mapping to actual strata", "Estimated 100-year flood levels and site freeboard", "Wind, snow and seismic inputs without a location-matched edition-specific report", "The 3 m / 25 kPa cliff restriction without supporting geotechnical evidence"],
+        "project_only": ["The Part B requirement for a same-floor backspan of at least 1.5 times the cantilever length"],
+        "do_not_import": ["Bandung seismic heuristics", "French guard and low-window thresholds"]
+      }
+    },
+    "outcomes": ["PASS", "FAIL", "NOT_VERIFIED", "NOT_APPLICABLE"],
+    "verdict_rules": [
+      "A verified applicable life-safety failure rejects the design under that requirement, even if other checks remain unresolved.",
+      "An overall safety pass is withheld while any required safety assessment or essential input is NOT_VERIFIED.",
+      "NOT_APPLICABLE needs positive scope/exemption evidence; missing geometry or data is not an exemption.",
+      "Exclude unsupported thresholds without turning uncertainty into a pass or improving a model's ranking through reduced verification coverage.",
+      "Preserve published results and rule versions. Regrading under this revision must be explicitly identified and must not silently mix with earlier scores."
+    ],
+    "provenance": "https://github.com/FelixYifeiWang/archbench/blob/main/tasks-v2/PROVENANCE.md",
+    "source_references": [
+      "https://www.pacodeandbulletin.gov/Display/pacode?file=/secure/pacode/data/034/chapter403/s403.21.html",
+      "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043818881/",
+      "https://www.boutique.afnor.org/fr-fr/norme/nf-p01012/travaux-de-batiment-solutions-techniques-relatives-aux-elements-de-protecti/fa179331/428035"
+    ]
+  }
+}
