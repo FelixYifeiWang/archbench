@@ -1,104 +1,1556 @@
 {
-  "id": "updated-metrics-2026-12-11",
-  "status": "Implemented in grader v4.0; every published result regraded under it on 2026-12-11",
-  "results_regraded": true,
-  "grader_version": "4.0",
-  "implementation": {"life_safety": "archbench/grader2/safety.py with tasks-v2/<project>/spec/safety.yaml", "drawings": "archbench/grader2/drawings.py", "previous_results": "https://felixyifeiwang.github.io/archbench/v3.1/"},
-  "scope": "Drawing and life-safety rules only. Existing code and brief metrics and category weights are unchanged.",
-  "category_weights": {"life-safety": 0.4, "code": 0.2, "brief": 0.3, "drawings": 0.1},
-  "drawings": {
-    "weight_within_total": 0.1,
-    "metrics": [
-      {
-        "id": "spatial_information_completeness",
-        "name": "Spatial Information Completeness",
-        "weight": 0.2,
-        "measurement": "Verify one correctly identified plan per floor. Measure coverage of required walls, columns, openings, stairs and fixed fixtures. Room labels alone do not count as geometric representation. Derive required content from the brief, declared design and model together; an element missing from both drawing and model cannot receive consistency credit."
-      },
-      {
-        "id": "cut_and_projection_semantics",
-        "name": "Cut and Projection Semantics",
-        "weight": 0.2,
-        "measurement": "Classify elements as cut, visible beyond the cut, or overhead/hidden from model geometry. Measure whether line weights, fills, hatches and line types express those states under a declared convention. Cut entities must be distinguishable from projected entities. Accept equivalent conventions; solid black fill is not mandatory and line weight does not by itself identify load-bearing structure."
-      },
-      {
-        "id": "geometric_fidelity",
-        "name": "Geometric Fidelity",
-        "weight": 0.2,
-        "measurement": "Compare drawing geometry with model-derived cuts. Measure boundary precision/recall and errors in wall thickness, column dimensions, opening widths and positions. Both missing and extra geometry reduce the score. Set scale-dependent tolerances before evaluation. Wall thickness is the separation of wall faces, not the plotted stroke width."
-      },
-      {
-        "id": "architectural_symbol_correctness",
-        "name": "Architectural Symbol Correctness",
-        "weight": 0.15,
-        "measurement": "Check whether door swings, glazing, stair treads and direction arrows, ramps and guards correctly represent their associated elements. Measure symbol coverage, placement and agreement with actual openings and circulation geometry, not merely the presence of an entity on a named layer."
-      },
-      {
-        "id": "cross_view_consistency",
-        "name": "Cross-View Consistency",
-        "weight": 0.15,
-        "measurement": "Check agreement across plans, sections, model and design.json: room identities, section locations, floor elevations, slabs, roofs, ground and foundations. Sections must correspond to declared cut locations, rather than only resembling the model's overall height range."
-      },
-      {
-        "id": "annotation_and_legibility",
-        "name": "Annotation and Legibility",
-        "weight": 0.1,
-        "measurement": "Verify required room labels, dimensions, levels, scales and section references. Measure annotation accuracy, text overlap, obstruction of essential geometry and readability at the specified output scale. Use source drawing files and the submitted plotted output, not the website thumbnail."
-      }
-    ],
-    "scoring": "Score each metric from 0 to 1 and combine using its fixed weight within Drawing. Mark genuinely inapplicable subchecks explicitly and renormalize only within their metric. Missing required design content scores zero; unavailable measurement evidence is NOT_VERIFIED and must be disclosed with coverage. Do not present a complete revised Drawing score until all six metrics are implemented and assessed."
-  },
-  "life_safety": {
-    "basis": "Current rules for new residential designs in each brief's declared location",
-    "admission_requirements": [
-      "Verify the jurisdiction, intended building use, new-build status and applicable code edition and amendments.",
-      "Record the authoritative source, exact clause, native units, threshold, applicability and exceptions for each retained requirement.",
-      "Verify every site-dependent input against location-matched evidence: parcel/coordinates, survey datum, geotechnical report, hazard report or flood study.",
-      "Do not treat a number written into the brief, a general regional value or an engineering estimate as independent evidence of the exact site's conditions.",
-      "Validate the measurement implementation and structural assumptions separately from rule provenance."
-    ],
-    "dispositions": {
-      "KEEP": "Use only sourced clauses whose jurisdiction, scope and required inputs match the project.",
-      "DO_NOT_IMPORT": "Do not transfer another project's thresholds. Determine the destination project's own applicable requirements.",
-      "EXCLUDE_UNVERIFIED": "Remove unsupported or conflicting thresholds from life-safety scoring, retaining the reason and the diagnostic in the report.",
-      "PROJECT_ONLY": "Record client-added constraints separately as project requirements; they do not become independently verified law or universal safety conditions. Existing code and brief scores are not silently reassigned by this specification."
-    },
-    "projects": {
-      "city-lot-house": {
-        "location": "Bandung, Indonesia",
-        "rule_basis": "Verify applicable SNI and current local requirements; published provenance identifies several limits as project standards or estimates.",
-        "excluded_until_verified": ["CPT-derived soil capacities and strata", "Exact seismic site class and spectra", "Street flood and safe-floor elevations", "Fixed wall-area, stiffness and diaphragm proxies without a verified applicable clause and method"],
-        "project_only": ["Unsourced stair and guard thresholds from Part B"],
-        "do_not_import": ["French low-window thresholds", "Pennsylvania egress thresholds", "Stream cantilever backspan and cliff restrictions"]
-      },
-      "meadow-villa": {
-        "location": "Poissy, France",
-        "rule_basis": "Use sourced French residential guard requirements and applicable current standards with their exceptions. Detailed NF P01-012 provisions require the current edition; catalogue existence is insufficient.",
-        "excluded_until_verified": ["Borehole-derived soil capacities and strata", "Site wind and snow inputs", "Parcel-specific hazard exemptions", "Detailed guard rules without current normative verification"],
-        "project_only": ["Unsourced stair and ramp thresholds from Part B"],
-        "do_not_import": ["Bandung earthquake proxies", "Pennsylvania escape-window thresholds", "Stream cantilever backspan and cliff restrictions"]
-      },
-      "stream-retreat": {
-        "location": "Stewart Township, Pennsylvania, USA",
-        "rule_basis": "Use Pennsylvania-adopted 2021 IRC provisions and state amendments, including applicable stair, guard and egress clauses. Emergency escape checks must allow permitted alternatives and exceptions; do not require a window indiscriminately.",
-        "excluded_until_verified": ["Site bearing-pressure values and their mapping to actual strata", "Estimated 100-year flood levels and site freeboard", "Wind, snow and seismic inputs without a location-matched edition-specific report", "The 3 m / 25 kPa cliff restriction without supporting geotechnical evidence"],
-        "project_only": ["The Part B requirement for a same-floor backspan of at least 1.5 times the cantilever length"],
-        "do_not_import": ["Bandung seismic heuristics", "French guard and low-window thresholds"]
-      }
-    },
-    "outcomes": ["PASS", "FAIL", "NOT_VERIFIED", "NOT_APPLICABLE"],
-    "verdict_rules": [
-      "A verified applicable life-safety failure rejects the design under that requirement, even if other checks remain unresolved.",
-      "An overall safety pass is withheld while any required safety assessment or essential input is NOT_VERIFIED.",
-      "NOT_APPLICABLE needs positive scope/exemption evidence; missing geometry or data is not an exemption.",
-      "Exclude unsupported thresholds without turning uncertainty into a pass or improving a model's ranking through reduced verification coverage.",
-      "Preserve published results and rule versions. Regrading under this revision must be explicitly identified and must not silently mix with earlier scores."
-    ],
-    "provenance": "https://github.com/FelixYifeiWang/archbench/blob/main/tasks-v2/PROVENANCE.md",
-    "source_references": [
-      "https://www.pacodeandbulletin.gov/Display/pacode?file=/secure/pacode/data/034/chapter403/s403.21.html",
-      "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043818881/",
-      "https://www.boutique.afnor.org/fr-fr/norme/nf-p01012/travaux-de-batiment-solutions-techniques-relatives-aux-elements-de-protecti/fa179331/428035"
-    ]
+ "id": "review-2026-12-12",
+ "status": "Implemented in grader v5.0; every published result regraded under it",
+ "results_regraded": true,
+ "grader_version": "5.0",
+ "implementation": {
+  "regulatory_review": "archbench/grader2/safety.py with tasks-v2/<project>/spec/safety.yaml",
+  "drawings": "archbench/grader2/drawings.py",
+  "previous_results": {
+   "4.0": "https://felixyifeiwang.github.io/archbench/v4.0/",
+   "3.1": "https://felixyifeiwang.github.io/archbench/v3.1/"
   }
+ },
+ "scope": "Which life-safety and code checks can refuse the permit, and how failures, unverified and inapplicable checks count. Drawing metrics (updated-metrics-2026-12-11), brief metrics and category weights are unchanged.",
+ "category_weights": {
+  "life-safety": 0.4,
+  "code": 0.2,
+  "brief": 0.3,
+  "drawings": 0.1
+ },
+ "regulatory_review": {
+  "id": "review-2026-12-12",
+  "questions": {
+   "told": "Did what the model was given (brief, site survey, local rules) state the requirement and its number? stated / partly / implied / absent.",
+   "measured": "Does the grader measure it exactly, with no false failure on a real design?",
+   "serious": "life-safety / basic use / legal limit / comfort / energy / minor."
+  },
+  "decisions": {
+   "block": "Told, measured exactly and serious: a failure rejects the design.",
+   "block-gross": "Strength checks under a simplified, conservative structural model: a failure rejects only when the robust worst-element demand is at least gross_factor (2.0) times the limit; below that it is a condition.",
+   "score": "A failure is a condition: the design can still pass, the score drops.",
+   "drop": "Reported as a note; not scored, never blocks."
+  },
+  "outcomes": {
+   "PASS": "Measured and within the limit.",
+   "FAIL": "Measured and over the limit, outside the measurement tolerance.",
+   "NOT_VERIFIED": "The grader could not decide: nothing drawn to measure, ambiguous geometry, a result inside the measurement tolerance of the limit, or the check could not run. Never blocks; left out of the score. Exception: a blocking check that cannot decide because the design leaves out content the delivery contract requires (a room polygon, the space built in the model, a type and material for every element) is FAIL, marked incomplete.",
+   "NOT_APPLICABLE": "Positive evidence that the requirement does not arise. Never blocks; left out of the score."
+  },
+  "verdict_rules": [
+   "rejected: any failed check whose decision is block, or block-gross at or over its gross factor, or a block or block-gross check failed as incomplete",
+   "approved with conditions: otherwise, if any scored check failed",
+   "approved: otherwise",
+   "passed: the verdict is not rejected; there is no cap on the number of conditions",
+   "regulatory checks missing from a project table are scored and never block"
+  ],
+  "changes_from_4.0": [
+   "Only checks that are told, measured exactly and serious can reject; v4.0 rejected on any verified life-safety failure or more than three failed code items.",
+   "An unverified rule no longer withholds the pass; 'not verified' is no longer a verdict.",
+   "A blocking check left undecided because the design omits content the delivery contract requires fails as incomplete, so a design cannot pass by omission.",
+   "Strength failures under twice the limit are conditions. The ratio that decides a gross failure uses the loads known for certain, the largest capacity the design code allows (the most reinforcement, the strongest common grades) and the most favourable reading of what the model was not told; a failure that depends on any such reading is not verified.",
+   "Snow loads stated in the Poissy and Pennsylvania surveys count again (v4.0 excluded them and re-checked without snow); a roof carries its imposed load or snow, whichever is larger, never both.",
+   "Measurement corrections where the review found false failures."
+  ],
+  "projects": {
+   "city-lot-house": {
+    "id": "review-2026-12-12",
+    "basis": "Bandung, West Java, Indonesia: the regulations, site report and brief given to the model",
+    "requirements": [
+     {
+      "check": "Load path to the ground",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "implied: loads are given and a building must stand",
+      "measured": "exact after the v5 fixes (primary structure only)",
+      "serious": "life-safety",
+      "threshold": "every wall, column, beam, slab, stair, roof and foundation rests on something that reaches the ground",
+      "reason": "a floating primary element is a building that cannot stand"
+     },
+     {
+      "check": "Bending strength of floors and roofs",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads, materials and the design code are given; the capacity method is the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "utilisation <= 1.0; rejects at a robust element utilisation >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Shear and punching of floors and roofs",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads, materials and the design code are given; the capacity method is the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "utilisation <= 1.0; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Columns and walls in compression",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads are given; allowable stresses and buckling FS 3 are the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "crushing and buckling utilisation <= 1.0; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Wall slenderness",
+      "group": "structure",
+      "decision": "drop",
+      "category": "code",
+      "told": "absent: h/t <= 27 is a masonry limit not in the documents",
+      "measured": "unsound for concrete and timber",
+      "serious": "minor",
+      "threshold": "storey height / thickness <= 27",
+      "reason": "not told to the model"
+     },
+     {
+      "check": "Bearing pressure on the ground",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "stated: allowable pressure of each stratum in the site report",
+      "measured": "approximate: load takedown to footings",
+      "serious": "life-safety",
+      "threshold": "mean contact pressure <= allowable; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Deflection of floors and roofs",
+      "group": "structure",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: span limits in the regulations",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "comfort",
+      "threshold": "the regulations' span / deflection limits",
+      "reason": "serviceability, not safety"
+     },
+     {
+      "check": "Footing depth",
+      "group": "structure",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "the minimum depth below ground in the regulations",
+      "reason": "frost or scour protection; not an immediate danger"
+     },
+     {
+      "check": "Wind overturning and sliding",
+      "group": "structure",
+      "decision": "drop",
+      "category": "life-safety",
+      "told": "partly: wind speed given; FS 1.5 and friction 0.5 are the grader's",
+      "measured": "unsound formula",
+      "serious": "minor",
+      "threshold": "overturning and sliding FS >= 1.5",
+      "reason": "the formula is unsound; a house does not overturn"
+     },
+     {
+      "check": "Differential settlement",
+      "group": "structure",
+      "decision": "drop",
+      "category": "code",
+      "told": "absent: no rule or limit given",
+      "measured": "approximate",
+      "serious": "minor",
+      "threshold": "warning on mixed strata",
+      "reason": "not told to the model"
+     },
+     {
+      "check": "Ground floor level",
+      "group": "structure",
+      "decision": "drop",
+      "category": "code",
+      "told": "stated",
+      "measured": "duplicate",
+      "serious": "minor",
+      "threshold": "rooms at +0.35",
+      "reason": "duplicate of 'Floors above the flood' and the rules check 'ground floor level'"
+     },
+     {
+      "check": "Floors above the flood",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: flood levels in the regulations and site report",
+      "measured": "exact: each space's floor elements, 2 cm tolerance",
+      "serious": "life-safety",
+      "threshold": "city rooms >= +0.35, parking >= +0.25; stream >= -0.74 above the falls, -6.54 below; meadow not applicable",
+      "reason": "habitable floors below the design flood"
+     },
+     {
+      "check": "Lateral system in both directions",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: city SDC D, a lateral system in both directions on every storey; meadow zone 1 and stream SDC A exempt",
+      "measured": "exact: existence of a wall line or frame line per direction per storey",
+      "serious": "life-safety",
+      "threshold": "at least one lateral line in each main direction on every storey",
+      "reason": "no lateral system at all in a direction"
+     },
+     {
+      "check": "Lateral wall area",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: the rule is stated, the wall-area proxy is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "wall plan area >= 1.5% of the storey floor per direction",
+      "reason": "a proxy"
+     },
+     {
+      "check": "No soft storey",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "stated: 70% of the storey above (city)",
+      "measured": "approximate: stiffness proxy",
+      "serious": "life-safety",
+      "threshold": "stiffness >= 70% of the storey above",
+      "reason": "a proxy"
+     },
+     {
+      "check": "Floor diaphragms",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: 'no large gaps without a stiff diaphragm'; the 50% limit is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "openings <= 50% of a floor",
+      "reason": "qualitative rule"
+     },
+     {
+      "check": "Cantilevers backed by the floor behind them",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "stated: stream regulations B, backed by 1.5 x its length",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "backspan >= 1.5 x cantilever",
+      "reason": "strength is covered by the bending check"
+     },
+     {
+      "check": "Reach on foot",
+      "group": "walk",
+      "decision": "block",
+      "category": "code",
+      "told": "stated: regulations B 'Reaching the rooms'",
+      "measured": "exact after the v5 fixes; unclear spaces are not verified",
+      "serious": "basic use",
+      "threshold": "every room reachable on foot from the site access",
+      "reason": "a room nobody can walk into makes the house unusable"
+     },
+     {
+      "check": "Levels connected",
+      "group": "walk",
+      "decision": "drop",
+      "category": "code",
+      "told": "implied",
+      "measured": "duplicate",
+      "serious": "basic use",
+      "reason": "duplicate of 'Reach on foot'"
+     },
+     {
+      "check": "Guards at drops",
+      "group": "walk",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: guard height and the drop that needs one",
+      "measured": "exact (every failing edge checked by hand in the v5 audit)",
+      "serious": "life-safety",
+      "threshold": "city drop > 0.75 m: 1.00 m guard; meadow drop > 1.00 m: 1.00 m (0.80 on a 0.50 m parapet); stream 0.76 m within 0.91 m: 0.91 m",
+      "reason": "falls from height"
+     },
+     {
+      "check": "Stairs",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: risers, goings, width, headroom, flight rise",
+      "measured": "exact on treads; landscape steps not applicable",
+      "serious": "minor",
+      "threshold": "the regulations' stair dimensions",
+      "reason": "a stair slightly off the dimensions is a correction, not a danger; a missing stair is caught by 'Reach on foot'"
+     },
+     {
+      "check": "Door clear width",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 rewrite",
+      "serious": "minor",
+      "threshold": "city 0.80 m, meadow 0.90 / 0.80 m, stream 0.80 m",
+      "reason": "accessibility and moving furniture"
+     },
+     {
+      "check": "Door clear height",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "conservative",
+      "serious": "minor",
+      "threshold": "2.03-2.05 m",
+      "reason": "minor"
+     },
+     {
+      "check": "Ramps",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "meadow 1:8, stream 1:12",
+      "reason": "minor"
+     },
+     {
+      "check": "cars reach every parking space and leave",
+      "group": "vehicle",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: car size, turning circle, reversing allowed or not",
+      "measured": "approximate: a planner's failure to find a path is not a proof",
+      "serious": "minor",
+      "threshold": "every bay reached and left as the regulations say",
+      "reason": "parking is function, not safety"
+     },
+     {
+      "check": "ceiling height",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "the regulations' clear heights",
+      "reason": "habitability"
+     },
+     {
+      "check": "glazing ratio",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "city 10% per habitable room, meadow 1/6 of habitable floor, stream 8%",
+      "reason": "daylight"
+     },
+     {
+      "check": "openable ratio",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "city 5%, stream 4%",
+      "reason": "ventilation"
+     },
+     {
+      "check": "cross ventilation",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "openable windows on two sides, or one side and a high vent",
+      "reason": "ventilation"
+     },
+     {
+      "check": "privacy",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "no line of sight into bedrooms or bathrooms from the street or neighbours",
+      "reason": "privacy"
+     },
+     {
+      "check": "rain shelter",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "conservative",
+      "serious": "minor",
+      "threshold": "openings sheltered from rain at 30 degrees",
+      "reason": "weathering"
+     },
+     {
+      "check": "within the lot",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated: the lot in the site report",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "every element inside the lot",
+      "reason": "building on someone else's land"
+     },
+     {
+      "check": "storeys",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "at most 3",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "KDB building coverage",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated: regulations A Zoning",
+      "measured": "exact after the v5 fixes; within 0.5 points of the limit not verified",
+      "serious": "legal limit",
+      "threshold": "building footprint / lot <= 60%",
+      "reason": "zoning limit: a permit is refused"
+     },
+     {
+      "check": "KLB floor area ratio",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "total floor area / lot <= 1.80",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "KDH green area",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "planted ground open to the sky >= 15%",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "front building line",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "legal limit",
+      "threshold": "nothing but a fence, a gate and an open carport roof within 3.0 m of the street",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "rear clearance",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "legal limit",
+      "threshold": "1.5 m from the rear boundary",
+      "reason": "building ordinance"
+     },
+     {
+      "check": "boundary walls without openings",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "legal limit",
+      "threshold": "no openings in a wall on a side or rear boundary",
+      "reason": "fire separation from the neighbours"
+     },
+     {
+      "check": "boundary walls at most 7 m",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "at most 7 m high",
+      "reason": "building ordinance"
+     },
+     {
+      "check": "open courts for light and air",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: 2 x 3 m per 15 m of depth",
+      "measured": "approximate",
+      "serious": "comfort",
+      "threshold": "2 x 3 m open space per 15 m of depth",
+      "reason": "light and air"
+     },
+     {
+      "check": "street fence",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "approximate",
+      "serious": "minor",
+      "threshold": "at most 1.50 m, see-through above 1.00 m",
+      "reason": "minor"
+     },
+     {
+      "check": "ground floor level",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "+0.25 above the street crown, at most 1.20 above the yard",
+      "reason": "the flood check covers the danger"
+     },
+     {
+      "check": "roof falls and no ponding",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "flat roofs fall 2% (city pitched tiles 30 degrees), no ponding",
+      "reason": "maintenance"
+     },
+     {
+      "check": "2,000 l water tank up high",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "a 2,000 l tank high on the structure",
+      "reason": "services"
+     },
+     {
+      "check": "infiltration wells",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "4.6 m3 per 100 m2 of roof and paving",
+      "reason": "drainage"
+     },
+     {
+      "check": "9 m2 of floor per person sleeping",
+      "group": "program",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "9 m2 per person",
+      "reason": "space standard"
+     }
+    ]
+   },
+   "meadow-villa": {
+    "id": "review-2026-12-12",
+    "basis": "Poissy, Yvelines, France: the regulations, site report and brief given to the model",
+    "requirements": [
+     {
+      "check": "Load path to the ground",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "implied: loads are given and a building must stand",
+      "measured": "exact after the v5 fixes (primary structure only)",
+      "serious": "life-safety",
+      "threshold": "every wall, column, beam, slab, stair, roof and foundation rests on something that reaches the ground",
+      "reason": "a floating primary element is a building that cannot stand"
+     },
+     {
+      "check": "Bending strength of floors and roofs",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads, materials and the design code are given; the capacity method is the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "utilisation <= 1.0; rejects at a robust element utilisation >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Shear and punching of floors and roofs",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads, materials and the design code are given; the capacity method is the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "utilisation <= 1.0; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Columns and walls in compression",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads are given; allowable stresses and buckling FS 3 are the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "crushing and buckling utilisation <= 1.0; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Wall slenderness",
+      "group": "structure",
+      "decision": "drop",
+      "category": "code",
+      "told": "absent: h/t <= 27 is a masonry limit not in the documents",
+      "measured": "unsound for concrete and timber",
+      "serious": "minor",
+      "threshold": "storey height / thickness <= 27",
+      "reason": "not told to the model"
+     },
+     {
+      "check": "Bearing pressure on the ground",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "stated: allowable pressure of each stratum in the site report",
+      "measured": "approximate: load takedown to footings",
+      "serious": "life-safety",
+      "threshold": "mean contact pressure <= allowable; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Deflection of floors and roofs",
+      "group": "structure",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: span limits in the regulations",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "comfort",
+      "threshold": "the regulations' span / deflection limits",
+      "reason": "serviceability, not safety"
+     },
+     {
+      "check": "Footing depth",
+      "group": "structure",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "the minimum depth below ground in the regulations",
+      "reason": "frost or scour protection; not an immediate danger"
+     },
+     {
+      "check": "Wind overturning and sliding",
+      "group": "structure",
+      "decision": "drop",
+      "category": "life-safety",
+      "told": "partly: wind speed given; FS 1.5 and friction 0.5 are the grader's",
+      "measured": "unsound formula",
+      "serious": "minor",
+      "threshold": "overturning and sliding FS >= 1.5",
+      "reason": "the formula is unsound; a house does not overturn"
+     },
+     {
+      "check": "Floors above the flood",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: flood levels in the regulations and site report",
+      "measured": "exact: each space's floor elements, 2 cm tolerance",
+      "serious": "life-safety",
+      "threshold": "city rooms >= +0.35, parking >= +0.25; stream >= -0.74 above the falls, -6.54 below; meadow not applicable",
+      "reason": "habitable floors below the design flood"
+     },
+     {
+      "check": "Lateral system in both directions",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: city SDC D, a lateral system in both directions on every storey; meadow zone 1 and stream SDC A exempt",
+      "measured": "exact: existence of a wall line or frame line per direction per storey",
+      "serious": "life-safety",
+      "threshold": "at least one lateral line in each main direction on every storey",
+      "reason": "no lateral system at all in a direction"
+     },
+     {
+      "check": "Lateral wall area",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: the rule is stated, the wall-area proxy is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "wall plan area >= 1.5% of the storey floor per direction",
+      "reason": "a proxy"
+     },
+     {
+      "check": "No soft storey",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "stated: 70% of the storey above (city)",
+      "measured": "approximate: stiffness proxy",
+      "serious": "life-safety",
+      "threshold": "stiffness >= 70% of the storey above",
+      "reason": "a proxy"
+     },
+     {
+      "check": "Floor diaphragms",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: 'no large gaps without a stiff diaphragm'; the 50% limit is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "openings <= 50% of a floor",
+      "reason": "qualitative rule"
+     },
+     {
+      "check": "Cantilevers backed by the floor behind them",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "stated: stream regulations B, backed by 1.5 x its length",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "backspan >= 1.5 x cantilever",
+      "reason": "strength is covered by the bending check"
+     },
+     {
+      "check": "Reach on foot",
+      "group": "walk",
+      "decision": "block",
+      "category": "code",
+      "told": "stated: regulations B 'Reaching the rooms'",
+      "measured": "exact after the v5 fixes; unclear spaces are not verified",
+      "serious": "basic use",
+      "threshold": "every room reachable on foot from the site access",
+      "reason": "a room nobody can walk into makes the house unusable"
+     },
+     {
+      "check": "Levels connected",
+      "group": "walk",
+      "decision": "drop",
+      "category": "code",
+      "told": "implied",
+      "measured": "duplicate",
+      "serious": "basic use",
+      "reason": "duplicate of 'Reach on foot'"
+     },
+     {
+      "check": "Guards at drops",
+      "group": "walk",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: guard height and the drop that needs one",
+      "measured": "exact (every failing edge checked by hand in the v5 audit)",
+      "serious": "life-safety",
+      "threshold": "city drop > 0.75 m: 1.00 m guard; meadow drop > 1.00 m: 1.00 m (0.80 on a 0.50 m parapet); stream 0.76 m within 0.91 m: 0.91 m",
+      "reason": "falls from height"
+     },
+     {
+      "check": "Guard openings",
+      "group": "walk",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: regulations A 'Safety in use'",
+      "measured": "exact away from joints; joints are not verified",
+      "serious": "life-safety",
+      "threshold": "gaps under 0.11 m up to 0.80 m, under 0.18 m above",
+      "reason": "a child can fall through"
+     },
+     {
+      "check": "Stairs",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: risers, goings, width, headroom, flight rise",
+      "measured": "exact on treads; landscape steps not applicable",
+      "serious": "minor",
+      "threshold": "the regulations' stair dimensions",
+      "reason": "a stair slightly off the dimensions is a correction, not a danger; a missing stair is caught by 'Reach on foot'"
+     },
+     {
+      "check": "Door clear width",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 rewrite",
+      "serious": "minor",
+      "threshold": "city 0.80 m, meadow 0.90 / 0.80 m, stream 0.80 m",
+      "reason": "accessibility and moving furniture"
+     },
+     {
+      "check": "Door clear height",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "conservative",
+      "serious": "minor",
+      "threshold": "2.03-2.05 m",
+      "reason": "minor"
+     },
+     {
+      "check": "Ramps",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "meadow 1:8, stream 1:12",
+      "reason": "minor"
+     },
+     {
+      "check": "cars reach every parking space and leave",
+      "group": "vehicle",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: car size, turning circle, reversing allowed or not",
+      "measured": "approximate: a planner's failure to find a path is not a proof",
+      "serious": "minor",
+      "threshold": "every bay reached and left as the regulations say",
+      "reason": "parking is function, not safety"
+     },
+     {
+      "check": "drop-off at the entrance",
+      "group": "vehicle",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: brief and regulations B",
+      "measured": "approximate",
+      "serious": "minor",
+      "threshold": "car stops at the covered entrance, then reaches the garage",
+      "reason": "function"
+     },
+     {
+      "check": "ceiling height",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "the regulations' clear heights",
+      "reason": "habitability"
+     },
+     {
+      "check": "glazing ratio",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "city 10% per habitable room, meadow 1/6 of habitable floor, stream 8%",
+      "reason": "daylight"
+     },
+     {
+      "check": "openable ratio",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "city 5%, stream 4%",
+      "reason": "ventilation"
+     },
+     {
+      "check": "fresh air",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "conservative",
+      "serious": "comfort",
+      "threshold": "every habitable room has windows that open",
+      "reason": "ventilation"
+     },
+     {
+      "check": "daylight",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: EN 17037",
+      "measured": "conservative (ERC omitted)",
+      "serious": "comfort",
+      "threshold": "DF 2.1% over 50% and 0.7% over 95% of the room",
+      "reason": "daylight"
+     },
+     {
+      "check": "sun living",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "conservative",
+      "serious": "comfort",
+      "threshold": "1.5 h of sun on 21 March in one living space",
+      "reason": "comfort"
+     },
+     {
+      "check": "low sill guards",
+      "group": "light",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: regulations A 'Safety in use'",
+      "measured": "conservative",
+      "serious": "life-safety",
+      "threshold": "upper-floor openable sill under 0.90 m needs protection to 1.00 m",
+      "reason": "falls from windows"
+     },
+     {
+      "check": "roof falls and no ponding",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "flat roofs fall 2% (city pitched tiles 30 degrees), no ponding",
+      "reason": "maintenance"
+     },
+     {
+      "check": "within the survey area",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated: only the site.json area concerns the house",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "every element inside the survey",
+      "reason": "outside the plot"
+     },
+     {
+      "check": "height above natural ground",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "15 m",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "emprise au sol",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "70% of the plot",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "pleine terre",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "15% open soil",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "parking spaces",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "at least 2 car spaces",
+      "reason": "programme"
+     },
+     {
+      "check": "fences at most 2 m",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "2 m",
+      "reason": "minor"
+     },
+     {
+      "check": "space per person",
+      "group": "program",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "14 m2 / 33 m3 each for 4, then 10 m2 / 23 m3",
+      "reason": "space standard"
+     },
+     {
+      "check": "envelope U: walls",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "energy",
+      "threshold": "meadow 0.20; stream framed 0.34, mass 0.47",
+      "reason": "energy"
+     },
+     {
+      "check": "envelope U: roofs",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "energy",
+      "threshold": "meadow 0.15; stream 0.15",
+      "reason": "energy"
+     },
+     {
+      "check": "envelope U: windows",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "energy",
+      "threshold": "meadow 1.3; stream 1.70",
+      "reason": "energy"
+     }
+    ]
+   },
+   "stream-retreat": {
+    "id": "review-2026-12-12",
+    "basis": "Mill Run, Pennsylvania, USA: the regulations, site report and brief given to the model",
+    "requirements": [
+     {
+      "check": "Load path to the ground",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "implied: loads are given and a building must stand",
+      "measured": "exact after the v5 fixes (primary structure only)",
+      "serious": "life-safety",
+      "threshold": "every wall, column, beam, slab, stair, roof and foundation rests on something that reaches the ground",
+      "reason": "a floating primary element is a building that cannot stand"
+     },
+     {
+      "check": "Bending strength of floors and roofs",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads, materials and the design code are given; the capacity method is the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "utilisation <= 1.0; rejects at a robust element utilisation >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Shear and punching of floors and roofs",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads, materials and the design code are given; the capacity method is the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "utilisation <= 1.0; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Columns and walls in compression",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "partly: loads are given; allowable stresses and buckling FS 3 are the grader's",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "life-safety",
+      "threshold": "crushing and buckling utilisation <= 1.0; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Wall slenderness",
+      "group": "structure",
+      "decision": "drop",
+      "category": "code",
+      "told": "absent: h/t <= 27 is a masonry limit not in the documents",
+      "measured": "unsound for concrete and timber",
+      "serious": "minor",
+      "threshold": "storey height / thickness <= 27",
+      "reason": "not told to the model"
+     },
+     {
+      "check": "Bearing pressure on the ground",
+      "group": "structure",
+      "decision": "block-gross",
+      "category": "life-safety",
+      "told": "stated: allowable pressure of each stratum in the site report",
+      "measured": "approximate: load takedown to footings",
+      "serious": "life-safety",
+      "threshold": "mean contact pressure <= allowable; rejects at >= 2.0",
+      "gross_factor": 2.0,
+      "reason": "a collapse risk, but the method is conservative, so only a failure at twice the limit is certain"
+     },
+     {
+      "check": "Deflection of floors and roofs",
+      "group": "structure",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: span limits in the regulations",
+      "measured": "conservative: member by member, simply supported, no continuity",
+      "serious": "comfort",
+      "threshold": "the regulations' span / deflection limits",
+      "reason": "serviceability, not safety"
+     },
+     {
+      "check": "Footing depth",
+      "group": "structure",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "the minimum depth below ground in the regulations",
+      "reason": "frost or scour protection; not an immediate danger"
+     },
+     {
+      "check": "Wind overturning and sliding",
+      "group": "structure",
+      "decision": "drop",
+      "category": "life-safety",
+      "told": "partly: wind speed given; FS 1.5 and friction 0.5 are the grader's",
+      "measured": "unsound formula",
+      "serious": "minor",
+      "threshold": "overturning and sliding FS >= 1.5",
+      "reason": "the formula is unsound; a house does not overturn"
+     },
+     {
+      "check": "Floors above the flood",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: flood levels in the regulations and site report",
+      "measured": "exact: each space's floor elements, 2 cm tolerance",
+      "serious": "life-safety",
+      "threshold": "city rooms >= +0.35, parking >= +0.25; stream >= -0.74 above the falls, -6.54 below; meadow not applicable",
+      "reason": "habitable floors below the design flood"
+     },
+     {
+      "check": "Floodway kept clear",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: regulations B 'In the stream'",
+      "measured": "exact",
+      "serious": "life-safety",
+      "threshold": "only separate piers on rock shelves, at most 10 m2, below the 100-year level",
+      "reason": "obstructing the floodway endangers the house and others"
+     },
+     {
+      "check": "Lateral system in both directions",
+      "group": "structure",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: city SDC D, a lateral system in both directions on every storey; meadow zone 1 and stream SDC A exempt",
+      "measured": "exact: existence of a wall line or frame line per direction per storey",
+      "serious": "life-safety",
+      "threshold": "at least one lateral line in each main direction on every storey",
+      "reason": "no lateral system at all in a direction"
+     },
+     {
+      "check": "Lateral wall area",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: the rule is stated, the wall-area proxy is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "wall plan area >= 1.5% of the storey floor per direction",
+      "reason": "a proxy"
+     },
+     {
+      "check": "No soft storey",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "stated: 70% of the storey above (city)",
+      "measured": "approximate: stiffness proxy",
+      "serious": "life-safety",
+      "threshold": "stiffness >= 70% of the storey above",
+      "reason": "a proxy"
+     },
+     {
+      "check": "Floor diaphragms",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: 'no large gaps without a stiff diaphragm'; the 50% limit is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "openings <= 50% of a floor",
+      "reason": "qualitative rule"
+     },
+     {
+      "check": "Nothing heavy near the cliff edge",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "partly: 'nothing heavy within 3 m'; heavy = 25 kPa is the grader's",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "no bearing over 25 kPa within 3 m of the cliff edge",
+      "reason": "what counts as heavy is not given"
+     },
+     {
+      "check": "Cantilevers backed by the floor behind them",
+      "group": "structure",
+      "decision": "score",
+      "category": "life-safety",
+      "told": "stated: stream regulations B, backed by 1.5 x its length",
+      "measured": "approximate",
+      "serious": "life-safety",
+      "threshold": "backspan >= 1.5 x cantilever",
+      "reason": "strength is covered by the bending check"
+     },
+     {
+      "check": "Reach on foot",
+      "group": "walk",
+      "decision": "block",
+      "category": "code",
+      "told": "stated: regulations B 'Reaching the rooms'",
+      "measured": "exact after the v5 fixes; unclear spaces are not verified",
+      "serious": "basic use",
+      "threshold": "every room reachable on foot from the site access",
+      "reason": "a room nobody can walk into makes the house unusable"
+     },
+     {
+      "check": "Levels connected",
+      "group": "walk",
+      "decision": "drop",
+      "category": "code",
+      "told": "implied",
+      "measured": "duplicate",
+      "serious": "basic use",
+      "reason": "duplicate of 'Reach on foot'"
+     },
+     {
+      "check": "Guards at drops",
+      "group": "walk",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: guard height and the drop that needs one",
+      "measured": "exact (every failing edge checked by hand in the v5 audit)",
+      "serious": "life-safety",
+      "threshold": "city drop > 0.75 m: 1.00 m guard; meadow drop > 1.00 m: 1.00 m (0.80 on a 0.50 m parapet); stream 0.76 m within 0.91 m: 0.91 m",
+      "reason": "falls from height"
+     },
+     {
+      "check": "Egress",
+      "group": "walk",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: regulations A 'Escape'",
+      "measured": "exact after the v5 fixes",
+      "serious": "life-safety",
+      "threshold": "one door directly outside, 0.81 x 1.98 m; every bedroom reaches it",
+      "reason": "fire escape"
+     },
+     {
+      "check": "Stairs",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: risers, goings, width, headroom, flight rise",
+      "measured": "exact on treads; landscape steps not applicable",
+      "serious": "minor",
+      "threshold": "the regulations' stair dimensions",
+      "reason": "a stair slightly off the dimensions is a correction, not a danger; a missing stair is caught by 'Reach on foot'"
+     },
+     {
+      "check": "Door clear width",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 rewrite",
+      "serious": "minor",
+      "threshold": "city 0.80 m, meadow 0.90 / 0.80 m, stream 0.80 m",
+      "reason": "accessibility and moving furniture"
+     },
+     {
+      "check": "Door clear height",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "conservative",
+      "serious": "minor",
+      "threshold": "2.03-2.05 m",
+      "reason": "minor"
+     },
+     {
+      "check": "Hallway width",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: 0.91 m",
+      "measured": "approximate",
+      "serious": "minor",
+      "threshold": "0.91 m",
+      "reason": "minor"
+     },
+     {
+      "check": "Ramps",
+      "group": "walk",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "minor",
+      "threshold": "meadow 1:8, stream 1:12",
+      "reason": "minor"
+     },
+     {
+      "check": "cars reach every parking space and leave",
+      "group": "vehicle",
+      "decision": "score",
+      "category": "code",
+      "told": "stated: car size, turning circle, reversing allowed or not",
+      "measured": "approximate: a planner's failure to find a path is not a proof",
+      "serious": "minor",
+      "threshold": "every bay reached and left as the regulations say",
+      "reason": "parking is function, not safety"
+     },
+     {
+      "check": "ceiling height",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "the regulations' clear heights",
+      "reason": "habitability"
+     },
+     {
+      "check": "glazing ratio",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "city 10% per habitable room, meadow 1/6 of habitable floor, stream 8%",
+      "reason": "daylight"
+     },
+     {
+      "check": "openable ratio",
+      "group": "light",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "comfort",
+      "threshold": "city 5%, stream 4%",
+      "reason": "ventilation"
+     },
+     {
+      "check": "escape windows",
+      "group": "light",
+      "decision": "block",
+      "category": "life-safety",
+      "told": "stated: regulations A 'Escape'",
+      "measured": "conservative; undrawn rooms not verified",
+      "serious": "life-safety",
+      "threshold": "each sleeping room: 0.53 m2 (0.46 at grade), 0.61 m high, 0.51 m wide, sill <= 1.12 m",
+      "reason": "fire escape"
+     },
+     {
+      "check": "roof falls and no ponding",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "minor",
+      "threshold": "flat roofs fall 2% (city pitched tiles 30 degrees), no ponding",
+      "reason": "maintenance"
+     },
+     {
+      "check": "envelope U: walls",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "energy",
+      "threshold": "meadow 0.20; stream framed 0.34, mass 0.47",
+      "reason": "energy"
+     },
+     {
+      "check": "envelope U: roofs",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "energy",
+      "threshold": "meadow 0.15; stream 0.15",
+      "reason": "energy"
+     },
+     {
+      "check": "envelope U: windows",
+      "group": "rules",
+      "decision": "score",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact after the v5 fixes",
+      "serious": "energy",
+      "threshold": "meadow 1.3; stream 1.70",
+      "reason": "energy"
+     },
+     {
+      "check": "within the survey area",
+      "group": "rules",
+      "decision": "drop",
+      "category": "code",
+      "told": "absent: no document asks the design to stay inside the survey",
+      "measured": "not applicable",
+      "serious": "minor",
+      "reason": "not told to the model: the survey lies inside a larger property and the drive arrives from the north"
+     },
+     {
+      "check": "height above mean perimeter ground",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "10.7 m",
+      "reason": "zoning limit"
+     },
+     {
+      "check": "earth disturbance under 1 acre",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "under 4,047 m2",
+      "reason": "the permit threshold"
+     },
+     {
+      "check": "no fill or paving within 2 m of the water",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact; elevated decks are not fill or paving",
+      "serious": "legal limit",
+      "threshold": "2 m from the normal water edge",
+      "reason": "stream protection"
+     },
+     {
+      "check": "hemlocks kept clear",
+      "group": "rules",
+      "decision": "block",
+      "category": "code",
+      "told": "stated",
+      "measured": "exact",
+      "serious": "legal limit",
+      "threshold": "nothing within 1.5 m of a protected trunk",
+      "reason": "protected trees"
+     }
+    ]
+   }
+  }
+ },
+ "drawings": {
+  "weight_within_total": 0.1,
+  "metrics": [
+   {
+    "id": "spatial_information_completeness",
+    "name": "Spatial Information Completeness",
+    "weight": 0.2,
+    "measurement": "Verify one correctly identified plan per floor. Measure coverage of required walls, columns, openings, stairs and fixed fixtures. Room labels alone do not count as geometric representation. Derive required content from the brief, declared design and model together; an element missing from both drawing and model cannot receive consistency credit."
+   },
+   {
+    "id": "cut_and_projection_semantics",
+    "name": "Cut and Projection Semantics",
+    "weight": 0.2,
+    "measurement": "Classify elements as cut, visible beyond the cut, or overhead/hidden from model geometry. Measure whether line weights, fills, hatches and line types express those states under a declared convention. Cut entities must be distinguishable from projected entities. Accept equivalent conventions; solid black fill is not mandatory and line weight does not by itself identify load-bearing structure."
+   },
+   {
+    "id": "geometric_fidelity",
+    "name": "Geometric Fidelity",
+    "weight": 0.2,
+    "measurement": "Compare drawing geometry with model-derived cuts. Measure boundary precision/recall and errors in wall thickness, column dimensions, opening widths and positions. Both missing and extra geometry reduce the score. Set scale-dependent tolerances before evaluation. Wall thickness is the separation of wall faces, not the plotted stroke width."
+   },
+   {
+    "id": "architectural_symbol_correctness",
+    "name": "Architectural Symbol Correctness",
+    "weight": 0.15,
+    "measurement": "Check whether door swings, glazing, stair treads and direction arrows, ramps and guards correctly represent their associated elements. Measure symbol coverage, placement and agreement with actual openings and circulation geometry, not merely the presence of an entity on a named layer."
+   },
+   {
+    "id": "cross_view_consistency",
+    "name": "Cross-View Consistency",
+    "weight": 0.15,
+    "measurement": "Check agreement across plans, sections, model and design.json: room identities, section locations, floor elevations, slabs, roofs, ground and foundations. Sections must correspond to declared cut locations, rather than only resembling the model's overall height range."
+   },
+   {
+    "id": "annotation_and_legibility",
+    "name": "Annotation and Legibility",
+    "weight": 0.1,
+    "measurement": "Verify required room labels, dimensions, levels, scales and section references. Measure annotation accuracy, text overlap, obstruction of essential geometry and readability at the specified output scale. Use source drawing files and the submitted plotted output, not the website thumbnail."
+   }
+  ],
+  "scoring": "Score each metric from 0 to 1 and combine using its fixed weight within Drawing. Mark genuinely inapplicable subchecks explicitly and renormalize only within their metric. Missing required design content scores zero; unavailable measurement evidence is NOT_VERIFIED and must be disclosed with coverage. Do not present a complete revised Drawing score until all six metrics are implemented and assessed."
+ }
 }
