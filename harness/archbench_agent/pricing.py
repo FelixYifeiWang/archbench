@@ -29,6 +29,7 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
     # OpenAI list prices from LiteLLM's model_cost table (the copy in the host's Harbor install,
     # 2026-12-11). OpenAI does not charge for cache writes, so that column is the plain input price.
     "openai/gpt-6.2-sol": (2.0, 10.0, 0.1, 2.0),
+    "openai/gpt-6.3-astra": (8.0, 40.0, 0.4, 8.0),  # OpenAI, 2026-12-11 launch: unchanged from 6.2
     "openai/gpt-6.2-astra": (8.0, 40.0, 0.4, 8.0),
     "openai/gpt-6.1-sol": (2.0, 10.0, 0.1, 2.0),
     "openai/gpt-6.1-terra": (1.0, 5.0, 0.05, 1.0),

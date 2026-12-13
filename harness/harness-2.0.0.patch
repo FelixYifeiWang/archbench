@@ -1,0 +1,185 @@
+Harness 2.0.0: the version every leaderboard trial ran on (jobs pilot-v2, eval-v2, frontier-v2, astra63).
+harness/archbench_agent is 2.2.0 (2.1 states the per-reply cap in the system prompt and stops on the first
+all-thinking cut-off; 2.2 adds the keep-going nudge). To rebuild 2.0.0 next to it:
+
+    mkdir -p ~/archbench/src/harness20 && cp -r harness/archbench_agent ~/archbench/src/harness20/
+    (cd ~/archbench/src/harness20 && patch -p0 < /path/to/repo/harness/harness-2.0.0.patch)
+
+then run with HARNESS=~/archbench/src/harness20 (infra/run_v2.sh, infra/rerun_infra.sh).
+
+diff -ruN -x __pycache__ archbench_agent/agent.py archbench_agent/agent.py
+--- archbench_agent/agent.py	2026-12-11 09:46:55
++++ archbench_agent/agent.py	2026-12-13 05:07:15
+@@ -14,8 +14,6 @@
+ 
+ from __future__ import annotations
+ 
+-import re
+-
+ from typing import Any
+ 
+ from harbor.agents.base import BaseAgent
+@@ -34,34 +32,12 @@
+     "You are working in a Linux container. Use the bash tool to run commands and the write_file "
+     "tool to create files. Nobody will answer questions during the task, so make your own "
+     "decisions and keep working until the task is done. When it is done, reply with a short "
+-    "final message and no tool call.\n\n"
+-    "Each reply you write, hidden reasoning included, is limited to {limit:,} tokens. A reply that "
+-    "reaches the limit is lost with nothing done. So work in steps: write part of the work, run "
+-    "it, check the result and build on it, rather than working everything out before the first "
+-    "tool call."
++    "final message and no tool call."
+ )
+-
+-
+-def says_done(text: str) -> bool:
+-    """The answer to CONFIRM: 'done' (or yes, or nothing more to say) ends the run; anything else,
+-    such as 'not finished, I will now ...', means the model wants to go on."""
+-    words = re.sub(r"[^a-z ]", " ", text.lower()).split()
+-    return not words or words[0] in ("done", "yes")
+-
+-
+-def system_prompt(max_output: int) -> str:
+-    """The same words for every model; only the reply limit, which the model cannot otherwise see,
+-    is that model's own."""
+-    return SYSTEM.format(limit=max_output)
+-
+-
+ CONFIRM = "Is the task finished? If it is, reply with just the word: done. If it is not, keep working."
+ CONTINUE = "Your last reply was cut off at the output length limit. Continue from where it stopped."
+-KEEP_GOING = "Then keep working: use the tools to carry on with the task."
+-NOT_DONE_LIMIT = 3  # replies in a row that say the task is unfinished but call no tool
+ INVALID_STREAK_LIMIT = 5
+-EMPTY_CUTOFF_LIMIT = 1  # a reply that spends the whole limit on hidden reasoning ends the run:
+-                        # sending the same request again repeats it, and its cost
++EMPTY_CUTOFF_LIMIT = 2  # turns in a row that spend the whole output limit on hidden reasoning
+ 
+ 
+ class ArchbenchOptions(AgentOptions):
+@@ -82,7 +58,7 @@
+         return "archbench-native"
+ 
+     def version(self) -> str:
+-        return "2.2.0"
++        return "2.0.0"
+ 
+     async def setup(self, environment: BaseEnvironment) -> None:
+         await environment.exec("mkdir -p /app", timeout_sec=60)
+@@ -116,14 +92,13 @@
+         opts = self._opts()
+         adapter = self._adapter(opts)
+         await adapter.prepare()
+-        system = system_prompt(getattr(adapter, "max_output", None) or opts.max_output_tokens)
+-        adapter.start(system, instruction)
++        adapter.start(SYSTEM, instruction)
+ 
+         rec = Recorder(self.logs_dir / "trajectory.json", self.name(), self.version(), self.model_name,
+                        opts.reasoning_effort, adapter.settings,
+                        [{"name": t["name"], "description": t["description"], "parameters": t["schema"]}
+                         for t in TOOLS])
+-        rec.system(system)
++        rec.system(SYSTEM)
+         rec.user(instruction)
+ 
+         total = Usage()
+@@ -145,7 +120,6 @@
+             context.metadata = summary()
+ 
+         awaiting_confirm = False
+-        not_done_streak = 0
+         invalid_streak = 0
+         empty_streak = 0
+         try:
+@@ -176,7 +150,7 @@
+                 if turn.stop == "pause":
+                     continue
+                 if turn.stop == "empty_cutoff":
+-                    # The adapter dropped the reply (all hidden reasoning, cut at the limit).
++                    # The adapter dropped the turn; the same request goes out again once.
+                     state["empty_cutoffs"] += 1
+                     empty_streak += 1
+                     if empty_streak >= EMPTY_CUTOFF_LIMIT:
+@@ -194,20 +168,10 @@
+                         adapter.add_user_text(CONFIRM)
+                         rec.user(CONFIRM)
+                         continue
+-                    if opts.confirm_done and not says_done(turn.text):
+-                        # It answered that the task is not finished, without acting: let it go on.
+-                        not_done_streak += 1
+-                        if not_done_streak > NOT_DONE_LIMIT:
+-                            state["stop_reason"] = "stalled"
+-                            break
+-                        adapter.add_user_text(KEEP_GOING)
+-                        rec.user(KEEP_GOING)
+-                        continue
+                     state["stop_reason"] = "finished"
+                     break
+ 
+                 awaiting_confirm = False  # it kept working, so ask again next time it stops
+-                not_done_streak = 0
+                 results: list[ToolResult] = []
+                 for call in turn.tool_calls:
+                     if call.error:
+diff -ruN -x __pycache__ archbench_agent/anthropic_adapter.py archbench_agent/anthropic_adapter.py
+--- archbench_agent/anthropic_adapter.py	2026-12-11 09:38:56
++++ archbench_agent/anthropic_adapter.py	2026-12-13 05:07:15
+@@ -54,7 +54,6 @@
+         self.messages: list[Any] = []  # MessageParam dicts and returned content blocks
+         self.params: dict[str, Any] = {}
+         self.settings: dict[str, Any] = {}
+-        self.max_output = max_output_tokens  # the limit each reply actually gets; set in prepare()
+ 
+     async def prepare(self) -> None:
+         try:
+@@ -66,7 +65,6 @@
+         raw_caps = getattr(info, "capabilities", None)
+         caps = raw_caps.model_dump() if raw_caps is not None and hasattr(raw_caps, "model_dump") else (raw_caps or {})
+         max_tokens = min(self.max_output_tokens, getattr(info, "max_tokens", None) or self.max_output_tokens)
+-        self.max_output = max_tokens
+ 
+         thinking: dict[str, Any] | None
+         if self.effort == "none":
+diff -ruN -x __pycache__ archbench_agent/common.py archbench_agent/common.py
+--- archbench_agent/common.py	2026-12-11 09:38:56
++++ archbench_agent/common.py	2026-12-13 05:07:15
+@@ -87,7 +87,6 @@
+ 
+     provider: str
+     settings: dict[str, Any]
+-    max_output: int  # output tokens each reply may use, hidden reasoning included
+ 
+     async def prepare(self) -> None: ...
+ 
+diff -ruN -x __pycache__ archbench_agent/openai_adapter.py archbench_agent/openai_adapter.py
+--- archbench_agent/openai_adapter.py	2026-12-11 09:39:33
++++ archbench_agent/openai_adapter.py	2026-12-13 05:07:15
+@@ -16,12 +16,6 @@
+ from .tools import TOOLS, ToolCall, ToolResult, validate
+ 
+ 
+-# Each model's own output limit per reply (LiteLLM's model_cost table, 2026-12-11). OpenAI's model
+-# endpoint does not report it; models not listed get the harness limit.
+-OUTPUT_CAPS = {"o3": 100_000, "gpt-4.1": 32_768, "gpt-4.1-mini": 32_768, "gpt-4o": 16_384,
+-               "gpt-4o-mini": 16_384}
+-
+-
+ class OpenAIAdapter:
+     provider = "openai"
+ 
+@@ -29,7 +23,7 @@
+         self.client = openai.AsyncOpenAI(api_key=api_key, max_retries=6, timeout=1800.0)
+         self.model = model
+         self.effort = effort
+-        self.max_output_tokens = min(max_output_tokens, OUTPUT_CAPS.get(model, max_output_tokens))
++        self.max_output_tokens = max_output_tokens
+         self.cache_key = cache_key
+         self.tools = [
+             {"type": "function", "name": t["name"], "description": t["description"],
+@@ -40,7 +34,6 @@
+         self.pending: list[dict[str, Any]] = []
+         self.previous_id: str | None = None
+         self.settings: dict[str, Any] = {}
+-        self.max_output = self.max_output_tokens  # the limit each reply gets
+ 
+     async def prepare(self) -> None:
+         try:
