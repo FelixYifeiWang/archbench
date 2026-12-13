@@ -45,15 +45,27 @@ structure:
       - {applies: [floor, roof], load: total, ratio: 240}   # A: span/240 under all loads (flat RC roofs as floors)
   strength:
     load_factor: 1.4              # est. (SNI 1727 1.2 D + 1.6 L averages about 1.4; beams and stairs)
-    combinations:                 # A (SNI 1727:2020 2.3.1): 1.4 D; 1.2 D + 1.6 L (no snow)
+    combinations:                 # A (SNI 1727:2020 2.3.1): 1.4 D; 1.2 D + 1.6 L + 0.5 Lr; 1.2 D + 1.6 Lr + 0.5 L (L <= 4.79 kPa); no snow, so S is the roof imposed load Lr
       - {G: 1.4, Q: 0.0, S: 0.0}
-      - {G: 1.2, Q: 1.6, S: 0.0}
+      - {G: 1.2, Q: 1.6, S: 0.5}
+      - {G: 1.2, Q: 0.5, S: 1.6}
     concrete_fck_MPa: 25
     concrete_k: 0.15
     design_code: "SNI 2847:2019"    # A: SNI 2847:2019 (follows ACI 318-14); shear and punching upper bounds for the gross-failure ratio
     allow_bending_MPa: {timber: 10, steel: 150, masonry: 0.25, stone: 1.0}   # est.
+    # Gross-failure ratio only (grader v5.0): grades and reinforcement are not drawn, so the most favourable reading is
+    # the highest common structural grade, scaled from the allowables above (timber 10 MPa ~ C24, fm,k 24 MPa;
+    # steel 150 MPa ~ S235 / A36): timber C40 / LVL class (fm,k 40: 10 x 40/24), steel S355 / A992 Gr 50 (150 x 355/235)
+    allow_bending_upper_MPa: {timber: 16.7, steel: 227}
+    bending_upper: {as_max: 0.04, fy_MPa: 420}   # concrete: As + As' <= 4% of the gross section (ACI 318 sets no cap in beams and slabs: the EN 1992-1-1 9.2.1.1 (3) limit as the practical one), Grade 60 bars
   compression:
     allow_MPa: {concrete: 10, masonry: 1.5, stone: 4.0, timber: 8.0, steel: 140}   # est.
+    # gross failure (block) uses the largest service stress the design codes allow for the section as drawn (its
+    # grade is not drawn), the allowable above scaled by grade: concrete C50/60 (EN 1992-1-1, x 50/25), masonry of
+    # strong units (fb ~25 MPa in M12 mortar: fk ~11 MPa by EN 1996-1-1 3.6.1.2, / gamma_M 2.0 / load factor 1.4),
+    # dressed stone ashlar, timber C40 (fc,0,k 26 vs C24 21 MPa, EN 338), steel S355 (x 355/235); buckling against
+    # the Euler load itself
+    allow_upper_MPa: {concrete: 20, masonry: 4.0, stone: 8.0, timber: 9.9, steel: 211}
     buckling_fs: 3.0
     wall_slenderness_max: 27
     storey_height_m: 3.5

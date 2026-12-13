@@ -51,9 +51,10 @@ def test_weighing_and_load_conservation(tmp_path):
     td = structure.load_takedown(sub, site, spec_for("meadow-villa"))
     vol = sum(e.volume for e in sub.elements.values())
     assert td.totals["dead_kN"] == pytest.approx(25.0 * vol, rel=1e-6)        # concrete 25 kN/m3 (meadow)
-    # no spaces on L1: a roof. Roof load 0.4, snow 0.8 x 0.45 + 0.2 (flatter than 3%) = 0.56 governs
-    assert td.totals["live_kN"] == pytest.approx(0.4 * 36.0, rel=0.02)
-    assert td.totals["live_kN"] + td.totals["snow_kN"] == pytest.approx(0.56 * 36.0, rel=0.02)
+    # no spaces on L1: a roof. Roof load 0.4 or snow 0.8 x 0.45 + 0.2 (flatter than 3%) = 0.56, whichever is larger,
+    # never both: 0.56 in the snow component, no imposed load
+    assert td.totals["live_kN"] == pytest.approx(0.0, abs=1e-6)
+    assert td.totals["snow_kN"] == pytest.approx(0.56 * 36.0, rel=0.02)
     applied = td.totals["dead_kN"] + td.totals["live_kN"] + td.totals["snow_kN"]
     assert td.totals["ground_kN"] == pytest.approx(applied, rel=1e-6)
     assert td.elements["SL1"]["supports"].keys() == {"WS", "WN", "WW", "WE"}
@@ -302,8 +303,16 @@ def test_floor_above_flood_and_freeboard_passes(tmp_path):
     assert find(checks(sub, site, spec_for("stream-retreat")), "Floors above the flood").score == pytest.approx(1.0)
 
 
-def test_walls_in_the_floodway_fail_and_piers_pass(tmp_path):
+def _channel_site():
+    """The stream site with its channel drawn: the terrain at z -3.0 across the floodway (y -2 to 10), under the
+    100-year flood at -1.2 (the flat test terrain at 0 would stand above the flood everywhere)."""
     site = make_site("stream")
+    site._z[14:21, :] = -3.0          # grid rows y -2 .. 10 (origin -30, spacing 2)
+    return site
+
+
+def test_walls_in_the_floodway_fail_and_piers_pass(tmp_path):
+    site = _channel_site()
     piers = [el(f"P{i}", "column", "stone", box(10 + 4 * i, 4, -3.0, 10.6 + 4 * i, 4.6, 1.0)) for i in range(3)]
     sub = write_submission(tmp_path / "a", piers, site)
     assert find(checks(sub, site, spec_for("stream-retreat")), "Floodway").score == pytest.approx(1.0)
@@ -376,6 +385,24 @@ def roof_span(tmp_path, span, thick):
     return write_submission(tmp_path, els, site, levels=L01), site
 
 
+@pytest.mark.parametrize("task, q_roof, snow", [("stream-retreat", 0.96, 0.7 * 2.6), ("meadow-villa", 0.4, 0.56),
+                                                ("city-lot-house", 0.96, 0.0)])
+def test_a_bare_roof_carries_its_imposed_load_or_snow_whichever_is_larger(tmp_path, task, q_roof, snow):
+    # ASCE 7 2.3.1 "Lr or S", EN 1991-1-1 3.3.2 (1): a bare roof's imposed load and snow never act together, and the
+    # larger takes the leading factor (stream 1.6 x max(0.96, 1.82), not 1.6 x 0.86 above a roof load at 0.5)
+    site = make_site(task.split("-")[0] if task != "city-lot-house" else "city")
+    els = [el("WA", "wall", "concrete", box(20, 20, 0.0, 20.2, 24, 3.0)),
+           el("WB", "wall", "concrete", box(24.2, 20, 0.0, 24.4, 24, 3.0)),
+           el("RF", "roof", "concrete", box(20, 20, 3.0, 24.4, 24, 3.2))]
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    td = structure.load_takedown(sub, site, spec_for(task))
+    area = 4.4 * 4.0
+    assert td.totals["live_kN"] == pytest.approx(0.0, abs=1e-6)
+    assert td.totals["snow_kN"] == pytest.approx(max(q_roof, snow) * area, rel=0.03)
+    cfg = structure._cfg(spec_for(task))
+    assert max(c["S"] for c in structure._combos(cfg)) == pytest.approx(1.6 if task != "meadow-villa" else 1.5)
+
+
 def test_without_unverified_loads_there_is_no_rerun(tmp_path):
     sub, site = roof_span(tmp_path, 4.0, 0.2)
     spec = spec_for("meadow-villa", unverified_loads=[])
@@ -389,8 +416,11 @@ def test_member_checks_rerun_without_the_unverified_snow(tmp_path):
     spec = spec_for("meadow-villa", unverified_loads=["snow"])
     full = structure.load_takedown(sub, site, spec)
     cfg_v = structure._verified_cfg(structure._cfg(spec), ["snow"])
-    assert full.totals["snow_kN"] > 0
-    assert structure._takedown(full.model, full.supports, sub, cfg_v).totals["snow_kN"] == 0.0
+    # the snow component holds the roof imposed load or snow, whichever is larger: without the snow, the roof's 0.4
+    roof = (4.0 + 0.4) * 4.0
+    assert full.totals["snow_kN"] > 0.4 * roof * 1.05
+    assert structure._takedown(full.model, full.supports, sub, cfg_v).totals["snow_kN"] == pytest.approx(0.4 * roof,
+                                                                                                        rel=0.03)
     b = find(checks(sub, site, spec), "Bending")
     assert b.verified["loads_excluded"] == ["snow"] and b.verified["passed"] is True, b.verified
 
@@ -452,10 +482,11 @@ def test_a_floating_tread_is_secondary_but_a_floating_column_fails(tmp_path):
     cs, _ = lp(tmp_path / "a", [el("TREAD", "stair", "timber", box(30, 30, 1.0, 31, 30.3, 1.04))])
     assert find(cs, "Load path").passed is True
     extra = [el("PAD", "foundation", "concrete", box(29.5, 29.5, -0.9, 30.5, 30.5, 0.0)),
-             el("COL", "column", "steel", box(29.9, 29.9, 0.3, 30.1, 30.1, 2.8))]   # 0.3 m above its pad
+             el("COL", "column", "steel", box(29.9, 29.9, 0.6, 30.1, 30.1, 2.8))]   # 0.6 m above its pad
     cs, _ = lp(tmp_path / "b", extra)
     c = find(cs, "Load path")
-    assert c.passed is False and c.outcome == "" and "COL" in c.detail and "0.30 m above" in c.detail
+    # (0.3 m above its own pad would be a buried footing, not certain: test_a_column_a_little_above_its_own_pad...)
+    assert c.passed is False and c.outcome == "" and "COL" in c.detail and "0.60 m above" in c.detail
 
 
 def test_wall_a_build_up_above_its_slab_is_not_verified(tmp_path):
@@ -666,7 +697,8 @@ def test_paved_path_open_to_the_sky_is_not_an_enclosed_room(tmp_path):
     site = make_site("city")
     sp = [{"id": "G22", "name": "Service path", "type": "circulation", "level": "L0", "area_m2": 10.0,
            "poly": rect(20, 20, 21, 30)}]
-    lv = [{"id": "L0", "elevation": 0.4, "floor_to_floor": 3.0}]
+    # (level 0.45: more than the 0.15 m floor build-up above the paving, so the floor is the paving for certain)
+    lv = [{"id": "L0", "elevation": 0.45, "floor_to_floor": 3.0}]
     sub = write_submission(tmp_path, els, site, spaces=sp, levels=lv)
     c = find(checks(sub, site, spec_for("city-lot-house")), "Floors above the flood")
     assert c.passed is not False and "open to the sky" in c.detail, c.detail
@@ -985,3 +1017,366 @@ def test_punching_gross_ratio_allows_shear_reinforcement(tmp_path):
     c = find(checks(sub, site, spec_for("meadow-villa")), "Shear")
     assert c.passed is False and c.value > 2.0 and c.ratio < 1.5, (c.value, c.ratio, c.detail)
     assert "largest resistance with shear reinforcement" in c.detail
+
+
+# ---------------------------------------------------------------- round 4: blocking failures must be certain
+def _outcome(c):
+    return c.outcome or ("FAIL" if c.passed is False else "PASS" if c.passed else "NOT_VERIFIED")
+
+
+def test_concrete_beam_under_a_slab_may_act_as_a_t_beam(tmp_path):
+    # a 0.2 x 0.3 m concrete beam over 5.5 m carrying a wall fails alone; with the 0.2 m slab it supports as its flange
+    # (0.5 m deep) it passes: the failure depends on that reading (M1)
+    els = [el("PA", "column", "concrete", box(19.9, 20.4, 0.0, 20.2, 20.6, 2.7)),
+           el("PB", "column", "concrete", box(25.4, 20.4, 0.0, 25.7, 20.6, 2.7)),
+           el("BM", "beam", "concrete", box(19.9, 20.4, 2.7, 25.7, 20.6, 3.0)),
+           el("SL", "slab", "concrete", box(19.9, 20.0, 3.0, 25.7, 21.0, 3.2)),
+           el("WL", "wall", "concrete", box(19.9, 20.4, 3.2, 25.7, 20.6, 6.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "T-beam" in b.detail, b.detail
+
+
+def test_beam_slices_over_a_narrow_post_are_supported_across(tmp_path):
+    # a 0.6 m wide beam on a 0.2 m post: in the favourable reading the whole slice over the post is supported (M2)
+    els = [el("P", "column", "concrete", box(20.0, 20.2, 0.0, 20.2, 20.4, 3.0)),
+           el("W", "wall", "concrete", box(24.0, 20.0, 0.0, 24.2, 20.6, 3.0)),
+           el("BM", "beam", "concrete", box(20.0, 20.0, 3.0, 24.2, 20.6, 3.3))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    spec = spec_for("meadow-villa")
+    td = structure.load_takedown(sub, site, spec)
+    cfg = structure._cfg(spec)
+    k = td.model.ids.index("BM")
+    plain = structure._element_spans(td, k, cfg)
+    held = structure._element_spans(td, k, cfg, slice_sup=True)
+    n0, n1 = int(plain["support"].sum()), int(held["support"].sum())
+    assert n1 > n0, (n0, n1)
+
+
+def test_plate_over_a_joist_spanning_the_same_way_carries_with_it(tmp_path):
+    # a 0.2 m concrete slab spans 6 m between two walls over a light timber joist on the same walls; the nearest-cell
+    # takedown sends the slab's load into the joist, which fails; read together with the plate it passes (M3)
+    els = [el("WA", "wall", "concrete", box(20.0, 20.0, 0.0, 20.2, 24.0, 3.0)),
+           el("WB", "wall", "concrete", box(26.0, 20.0, 0.0, 26.2, 24.0, 3.0)),
+           el("J", "beam", "timber", box(20.0, 21.95, 2.85, 26.2, 22.05, 3.0)),
+           el("SL", "slab", "concrete", box(20.0, 20.0, 3.0, 26.2, 24.0, 3.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "spanning along it" in b.detail, b.detail
+
+
+def test_a_roof_deck_on_cantilever_rafters_cantilevers_with_them(tmp_path):
+    # light timber rafters at 2 m centres cantilever 4 m off a wall under a 0.15 m timber deck; the nearest-cell
+    # takedown sends the deck's load into the rafters, which fail alone; read with the deck cantilevering along them
+    # from the wall they pass, so the failure is not certain (M3 for a member supported at one end)
+    els = [el("W", "wall", "concrete", box(20.0, 19.9, 0.0, 20.2, 24.15, 3.0))]
+    els += [el(f"R{i}", "beam", "timber", box(20.0, y, 3.0, 24.2, y + 0.05, 3.2))
+            for i, y in enumerate((20.0, 22.0, 24.0))]
+    els.append(el("D", "roof", "timber", box(20.0, 20.0, 3.2, 24.2, 24.05, 3.35)))
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "cantilevering along it" in b.detail, b.detail
+
+
+def test_cantilever_sides_touching_walls_at_its_level_are_read_framed_into_them(tmp_path):
+    # a 0.15 m slab cantilevers 4.2 m past WM with a parapet at its tip; walls stand 0.10 m beside its two long edges
+    # (in the touch band, not the bearing ring): framed into them it spans 4 m across and passes, so the failure as a
+    # cantilever is not certain (M4)
+    els = [el("WA", "wall", "concrete", box(19.8, 20.0, 0.0, 20.0, 24.0, 3.0)),
+           el("WM", "wall", "concrete", box(21.8, 20.0, 0.0, 22.0, 24.0, 3.0)),
+           el("SL", "slab", "concrete", box(19.8, 20.0, 3.0, 26.2, 24.0, 3.15)),
+           el("PP", "wall", "concrete", box(25.8, 20.0, 3.15, 26.0, 24.0, 4.65)),
+           el("WN", "wall", "concrete", box(22.5, 24.1, 0.0, 26.2, 24.3, 6.0)),
+           el("WS", "wall", "concrete", box(22.5, 19.7, 0.0, 26.2, 19.9, 6.0))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "framed into what touches it" in b.detail, b.detail
+
+
+def test_a_carriage_held_by_a_hanger_under_a_bridge_is_read_hung_from_it(tmp_path):
+    # a timber carriage carrying a partition cantilevers 3 m off W1 as drawn; at its free end a steel hanger plate
+    # under a bridge slab (on W2) is read as resting on the carriage. Read hung from the bridge, the hanger holds the
+    # carriage, which then spans 3.3 m and passes, so the failure is not certain (M4: a hanger read the wrong way)
+    els = [el("W1", "wall", "concrete", box(23.0, 19.8, 0.0, 23.3, 20.6, 0.5)),
+           el("K", "beam", "timber", box(20.0, 20.15, 0.5, 23.3, 20.25, 0.72)),
+           el("P", "wall", "masonry", box(20.0, 20.15, 0.72, 23.3, 20.25, 2.0)),
+           el("H", "beam", "steel", box(19.95, 19.9, 0.6, 20.0, 20.5, 1.0)),
+           el("W2", "wall", "concrete", box(18.0, 19.9, 0.0, 18.2, 20.5, 1.0)),
+           el("BR", "slab", "timber", box(18.0, 19.9, 1.0, 20.0, 20.5, 1.15))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "H hung from BR" in b.detail, b.detail
+
+
+def test_a_joist_between_two_bearers_does_not_carry_the_deck_spanning_over_it(tmp_path):
+    # a light timber joist cantilevers 7.3 m off a wall, parallel to and between two bearers on columns 1.24 m apart;
+    # the 0.10 m timber deck rests on all three. The nearest-cell takedown sends the deck's load into the joist, which
+    # fails, also read cantilevering with the deck; read with the deck spanning over it to the bearers (L/d 12) it
+    # carries itself and passes, so the failure is not certain
+    els = [el("W", "wall", "concrete", box(19.8, 19.8, 0.0, 20.1, 21.7, 1.0)),
+           el("BA", "beam", "timber", box(20.1, 20.0, 0.84, 27.4, 20.16, 1.10)),
+           el("BB", "beam", "timber", box(20.1, 21.4, 0.84, 27.4, 21.56, 1.10)),
+           el("J", "beam", "timber", box(19.8, 20.74, 1.0, 27.4, 20.82, 1.10)),
+           el("D", "slab", "timber", box(19.8, 19.9, 1.10, 27.4, 21.6, 1.20))]
+    for i, x in enumerate((20.2, 23.6, 27.0)):
+        els.append(el(f"CA{i}", "column", "concrete", box(x, 19.88, 0.0, x + 0.4, 20.28, 0.84)))
+        els.append(el(f"CB{i}", "column", "concrete", box(x, 21.28, 0.0, x + 0.4, 21.68, 0.84)))
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "spans over it" in b.detail, (b.outcome, b.detail)
+
+
+def test_a_steel_plate_thinner_than_two_centimetres_bears_in_the_favourable_reading(tmp_path):
+    # a 6 mm plate wholly under a slab: as drawn no support (it does not start 2 cm below), favourably it bears (M5)
+    els = [el("PL", "beam", "steel", box(20.0, 20.0, 2.994, 21.0, 21.0, 3.0)),
+           el("SL", "slab", "concrete", box(20.0, 20.0, 3.0, 21.0, 21.0, 3.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    M = structure.load_takedown(sub, site, spec_for("meadow-villa")).model
+    k = M.ids.index("SL")
+    q = M.cells[k]
+    e = np.full(len(q), k, np.int64)
+    plain = structure._best_support(M, q, e, M.cz0[k])
+    thin = structure._best_support(M, q, e, M.cz0[k], fav=("thin",))
+    assert (plain == M.ids.index("PL")).sum() == 0 and (thin == M.ids.index("PL")).all()
+
+
+def test_layers_thicker_than_the_mesh_do_not_shrink_its_structural_depth_for_certain(tmp_path):
+    # a 0.2 m mesh whose layers add up to 0.8 m (0.2 concrete + 0.6 wool): struct_frac reads 0.05 m of concrete and
+    # fails over 5 m; read as min(mesh, structural layers) = 0.2 m it passes (M6)
+    lay = [{"material": "concrete", "thickness": 0.2}, {"material": "mineral_wool", "thickness": 0.6}]
+    els = [el("WA", "wall", "concrete", box(20.0, 20.0, 0.0, 20.2, 24.0, 3.0)),
+           el("WB", "wall", "concrete", box(25.0, 20.0, 0.0, 25.2, 24.0, 3.0)),
+           el("SL", "slab", "concrete", box(20.0, 20.0, 3.0, 25.2, 24.0, 3.2), layers=lay)]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "structural depth" in b.detail, b.detail
+
+
+def test_a_wall_within_the_build_up_band_supports_the_span_favourably(tmp_path):
+    # a 0.18 m slab over 12 m with a middle wall 0.12 m under it (beyond the contact tolerance, within the 0.15 m
+    # build-up band): it fails as one 12 m span, passes as two 6 m spans (M7)
+    els = [el("WA", "wall", "concrete", box(20.0, 20.0, 0.0, 20.2, 24.0, 3.0)),
+           el("WM", "wall", "concrete", box(26.0, 20.0, 0.0, 26.2, 24.0, 2.88)),
+           el("WB", "wall", "concrete", box(32.0, 20.0, 0.0, 32.2, 24.0, 3.0)),
+           el("SL", "slab", "concrete", box(20.0, 20.0, 3.0, 32.2, 24.0, 3.18))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.outcome == "NOT_VERIFIED" and "build-up band" in b.detail, b.detail
+
+
+def test_a_floor_on_grade_bears_on_its_sub_base_within_the_terrain_relief(tmp_path):
+    # a ground slab 0.28 m over a grid cell whose nodes differ by 0.1 m: beyond the 0.25 m sub-base as drawn, within
+    # it plus the relief in the favourable reading (M8)
+    site = _sloped_site(drop=0.1)
+    els = [el("S", "slab", "concrete", box(30.2, 30.2, 0.28, 31.8, 31.8, 0.48))]
+    sub = write_submission(tmp_path, els, site)
+    M = structure.load_takedown(sub, site, spec_for("meadow-villa")).model
+    k = M.ids.index("S")
+    plain = structure._find_supports(M, ground_band=0.15)
+    fav = structure._find_supports(M, ground_band=0.15, fav=("subbase",))
+    assert not plain.ground_mask[k].any() and fav.ground_mask[k].any()
+
+
+def test_a_span_over_a_steep_planar_slope_is_not_propped_by_the_grid_relief(tmp_path):
+    # a planar slope (0.5 m per m): its grid cells have 1 m of relief but every linear reading of the grid gives the
+    # same terrain, so a beam 0.4-0.7 m above it does not bear on it in the favourable reading; a ground slab keeps its
+    # sub-base reading within the relief (M8)
+    site = make_site("meadow")
+    xs = float(site._x0) + float(site._s) * np.arange(site._z.shape[1])
+    site._z[:, :] = 0.5 * (xs - 30.0)[None, :]
+    els = [el("B", "beam", "timber", box(31.0, 30.0, 1.2, 31.6, 30.3, 1.4))]
+    sub = write_submission(tmp_path, els, site)
+    M = structure.load_takedown(sub, site, spec_for("meadow-villa")).model
+    k = M.ids.index("B")
+    relief = structure._find_supports(M, ground_band=0.15, fav=("subbase",))
+    linear = structure._find_supports(M, ground_band=0.15, fav=("subbase", "linear"))
+    assert relief.ground_mask[k].any() and not linear.ground_mask[k].any()
+
+
+def test_slabs_abutting_at_one_level_are_one_plate_in_the_favourable_reading(tmp_path):
+    # a balcony abutting the floor slab at the same level: cast together, one continuous plate (M9)
+    els = [el("WA", "wall", "concrete", box(20.0, 20.0, 0.0, 20.2, 24.0, 3.0)),
+           el("WB", "wall", "concrete", box(23.8, 20.0, 0.0, 24.0, 24.0, 3.0)),
+           el("FL", "slab", "concrete", box(20.0, 20.0, 3.0, 24.0, 24.0, 3.2)),
+           el("BA", "slab", "concrete", box(24.0, 20.0, 3.0, 26.0, 24.0, 3.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    spec = spec_for("meadow-villa")
+    td = structure.load_takedown(sub, site, spec)
+    cfg = structure._cfg(spec)
+    ids = td.model.ids
+    fl, ba = ids.index("FL"), ids.index("BA")
+
+    def together(groups):
+        return any(fl in g and ba in g for g in groups)
+    assert not together(structure._plate_groups(td, cfg)) and together(structure._plate_groups(td, cfg, abut=True))
+
+
+def test_bending_gross_ratio_uses_the_largest_capacity_the_code_allows(tmp_path):
+    # 12 m of 0.15 m slab fails bending many times over against 0.15 fck b d2; the gross-failure ratio is taken against
+    # the doubly reinforced section at 4% steel (EN 1992-1-1 9.2.1.1 (3)), about 2.8 x, at the lower end of the 2% band
+    els = [el("WA", "wall", "concrete", box(20, 20, 0.0, 20.2, 24, 3.0)),
+           el("WB", "wall", "concrete", box(32.2, 20, 0.0, 32.4, 24, 3.0)),
+           el("SL", "slab", "concrete", box(20, 20, 3.0, 32.4, 24, 3.15))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    b = find(checks(sub, site, spec_for("meadow-villa")), "Bending")
+    assert b.passed is False and b.ratio < 0.45 * b.value, (b.value, b.ratio, b.detail)
+    assert "4% steel" in b.detail and "measurement band" in b.detail
+
+
+def test_one_way_shear_links_are_allowed_at_a_float32_two_hundred_millimetres():
+    cfg = structure._cfg(spec_for("meadow-villa"))
+    a = structure._v_upper_MPa(np.array([0.19999997]), cfg)
+    b = structure._v_upper_MPa(np.array([0.2]), cfg)
+    assert float(a[0]) == pytest.approx(float(b[0]), rel=1e-3)
+
+
+def test_a_footing_buried_under_the_channel_holds_no_flood_water_back(tmp_path):
+    # a buried wall (a footing course) in the floodway whose top lies at the channel bed: below the flood, but not
+    # standing in its path
+    site = _channel_site()
+    sub = write_submission(tmp_path, [el("F", "wall", "concrete", box(10, 4, -3.6, 20, 4.4, -2.95))], site)
+    c = find(checks(sub, site, spec_for("stream-retreat")), "Floodway")
+    assert c.passed is True, c.detail
+
+
+def test_a_wall_above_the_channel_bed_by_less_than_the_grid_relief_is_not_verified(tmp_path):
+    # the bed has a 1 m bump between grid nodes; a wall 0.3 m above the interpolated bed stands in the flood path as
+    # drawn, but by less than the grid's relief there, so whether it rises above the real bed is not measured
+    site = _channel_site()
+    site._z[17, :] = -2.0             # grid row y 4: the bed at -2.0 between -3.0 at y 2 and y 6
+    sub = write_submission(tmp_path, [el("F", "wall", "concrete", box(10, 4.8, -2.8, 20, 5.2, -2.2))], site)
+    c = find(checks(sub, site, spec_for("stream-retreat")), "Floodway")
+    assert c.outcome == "NOT_VERIFIED" and "terrain grid's relief" in c.detail, c.detail
+
+
+def test_a_room_slab_within_the_build_up_band_under_its_declared_level_is_not_verified(tmp_path):
+    # city rooms at +0.35: slab top +0.28 fails as drawn, but the level is +0.40 and the 0.12 m between is a floor
+    # build-up within build_up_m
+    site = make_site("city")
+    els = [el("SL", "slab", "concrete", box(20, 20, 0.08, 26, 26, 0.28))]
+    sp = [{"id": "S01", "name": "Living", "type": "living", "level": "L0", "area_m2": 30.0,
+           "poly": rect(20.5, 20.5, 25.5, 25.5)}]
+    lv = [{"id": "L0", "elevation": 0.40, "floor_to_floor": 3.0}]
+    sub = write_submission(tmp_path, els, site, spaces=sp, levels=lv)
+    c = checks(sub, site, spec_for("city-lot-house"))["Floors above the flood"]
+    assert c.outcome == "NOT_VERIFIED" and "build-up band" in c.detail, c.detail
+
+
+def test_a_column_a_little_above_its_own_pad_has_an_uncertain_load_path(tmp_path):
+    # a column 0.3 m above its own footing (a buried pad, soil or an undrawn stub between): not a certain failure
+    els = [el("F", "foundation", "concrete", box(29.4, 29.4, -0.6, 30.6, 30.6, 0.0)),
+           el("C", "column", "concrete", box(29.85, 29.85, 0.3, 30.15, 30.15, 3.0)),
+           el("S", "slab", "concrete", box(29.0, 29.0, 3.0, 31.0, 31.0, 3.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
+    assert c.outcome == "NOT_VERIFIED" and "over its own footing" in c.detail, c.detail
+
+
+def test_a_post_cast_through_a_slab_has_an_uncertain_load_path(tmp_path):
+    # a post whose bottom is the slab's bottom (cast through it): as drawn nothing is under it
+    els = [el("WA", "wall", "concrete", box(20.0, 20.0, 0.0, 20.2, 24.0, 0.8)),
+           el("WB", "wall", "concrete", box(23.8, 20.0, 0.0, 24.0, 24.0, 0.8)),
+           el("FL", "slab", "concrete", box(20.0, 20.0, 0.8, 24.0, 24.0, 1.2)),
+           el("P", "column", "concrete", box(21.9, 21.9, 0.8, 22.15, 22.15, 3.5)),
+           el("RS", "slab", "concrete", box(21.0, 21.0, 3.5, 23.0, 23.0, 3.7))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
+    assert c.outcome == "NOT_VERIFIED", c.detail
+
+
+def test_a_column_over_its_own_buried_pad_may_bear_on_it(tmp_path):
+    # a 0.25 m column bottom 0.3 m over a 2 x 2 m pad: on its own section the soil is overloaded many times over; on
+    # the pad it is not, so the failure is not certain
+    els = [el("F", "foundation", "concrete", box(29.0, 29.0, -1.5, 31.0, 31.0, -0.9)),
+           el("C", "column", "concrete", box(29.875, 29.875, -0.6, 30.125, 30.125, 3.0)),
+           el("S", "slab", "concrete", box(28.0, 28.0, 3.0, 32.0, 32.0, 3.4))]
+    site = make_site("city")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = find(checks(sub, site, spec_for("city-lot-house")), "Bearing")
+    assert c.outcome == "NOT_VERIFIED", c.detail
+
+
+def test_a_pad_cast_under_a_ground_slab_may_share_its_load(tmp_path):
+    # a 0.8 m pad touching the underside of a ground-bearing slab under a heavy column: the slab may share the load
+    els = [el("GS", "slab", "concrete", box(20, 20, -0.15, 30, 30, 0.15)),
+           el("FP", "foundation", "concrete", box(24.6, 24.6, -0.9, 25.4, 25.4, -0.15)),
+           el("C", "column", "concrete", box(24.85, 24.85, 0.15, 25.15, 25.15, 3.0)),
+           el("RS", "slab", "concrete", box(22, 22, 3.0, 28, 28, 3.4))]
+    site = make_site("city")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = find(checks(sub, site, spec_for("city-lot-house")), "Bearing")
+    assert c.outcome == "NOT_VERIFIED" and "may share its load" in c.detail, c.detail
+
+
+def test_a_footing_drawn_as_an_open_mesh_has_an_uncertain_bearing_area(tmp_path):
+    # an overloaded pad drawn as an open mesh: its contact area is the raster's trace of a sheet, not measured
+    pad = box(24.6, 24.6, -0.9, 25.4, 25.4, -0.15)
+    pad.update_faces(np.arange(len(pad.faces)) != 0)   # drop one triangle: no longer closed
+    els = [el("FP", "foundation", "concrete", pad),
+           el("C", "column", "concrete", box(24.85, 24.85, -0.15, 25.15, 25.15, 3.0)),
+           el("RS", "slab", "concrete", box(22, 22, 3.0, 28, 28, 3.4))]
+    site = make_site("city")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = find(checks(sub, site, spec_for("city-lot-house")), "Bearing")
+    assert c.outcome == "NOT_VERIFIED" and "open mesh" in c.detail, c.detail
+
+
+def _pier(tmp_path, with_b, h):
+    els = [el("A", "wall", "masonry", box(20.0, 20.0, 0.0, 20.4, 20.2, 3.0)),
+           el("K", "wall", "steel", box(20.0, 20.0, 3.0, 20.4, 20.2, 3.0 + h))]
+    if with_b:
+        els.append(el("B", "wall", "masonry", box(20.4, 20.0, 0.0, 20.8, 20.2, 3.0)))
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    return find(checks(sub, site, spec_for("meadow-villa")), "Columns and walls in compression")
+
+
+def test_pieces_of_one_pier_take_their_load_together(tmp_path):
+    # a steel block on one of two masonry pieces drawn side by side: alone it is overstressed, with its twin it is not
+    c = _pier(tmp_path, True, 27.0)
+    assert c.outcome == "NOT_VERIFIED" and "pieces of one pier" in c.detail, c.detail
+
+
+def test_compression_gross_ratio_uses_the_strongest_common_masonry(tmp_path):
+    # a masonry pier at about 2 x the estimated 1.5 MPa allowable: against strong units (4 MPa) it is under 2
+    c = _pier(tmp_path, False, 40.0)
+    assert c.passed is False and c.ratio < 0.45 * c.value, (c.value, c.ratio, c.detail)
+
+
+def test_untyped_pieces_on_a_sub_base_have_an_uncertain_load_path(tmp_path):
+    # two coincident pieces typed 'other' 0.2 m above the terrain: as drawn no path; in the favourable reading they bear
+    # on a sub-base like a floor on grade (not on each other at their own level)
+    els = [el("W01", "other", "concrete", box(20, 20, 0.2, 26, 26, 0.5)),
+           el("F01", "other", "concrete", box(20, 20, 0.2, 26, 26, 0.4))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site)
+    c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
+    assert c.outcome == "NOT_VERIFIED", c.detail
+
+
+def test_walls_over_an_open_mesh_the_raster_barely_resolves_have_an_uncertain_load_path(tmp_path):
+    # a site plate drawn as an open sheet (its sides only): the raster resolves 10% of it, so whether the walls 0.1 m
+    # over its top stand on it is not measured
+    m = box(19.0, 19.0, -0.2, 27.0, 25.0, 0.3)
+    m.update_faces(np.abs(m.face_normals[:, 2]) < 0.5)
+    els = [el("SL", "site", "concrete", m),
+           el("WA", "wall", "masonry", box(20.0, 20.0, 0.4, 20.2, 24.0, 3.0)),
+           el("WB", "wall", "masonry", box(25.8, 20.0, 0.4, 26.0, 24.0, 3.0))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
+    assert c.outcome == "NOT_VERIFIED" and "over open mesh SL" in c.detail, c.detail

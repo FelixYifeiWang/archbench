@@ -70,7 +70,7 @@ structure:
       - {applies: [floor, roof], load: incremental, ratio: 500}   # A: span/500 after partitions and finishes
   strength:
     load_factor: 1.4              # est.: EN 1990 1.35 G + 1.5 Q averages about 1.4 (beams and stairs)
-    combinations:                 # A (Eurocodes, French NA): EN 1990 6.4.3.2 (6.10), psi0 0.7 imposed, 0.5 snow (< 1000 m)
+    combinations:                 # A (Eurocodes, French NA): EN 1990 6.4.3.2 (6.10), psi0 0.7 imposed, 0.5 snow (< 1000 m); S is the larger of the roof imposed load and snow (EN 1991-1-1 3.3.2 (1): never together)
       - {G: 1.35, Q: 1.5, S: 0.75}
       - {G: 1.35, Q: 1.05, S: 1.5}
       - {G: 1.35, Q: 0.0, S: 0.0}
@@ -78,8 +78,19 @@ structure:
     concrete_k: 0.15              # M_Rd = 0.15 fck b d2 (singly reinforced, near the balanced limit)
     design_code: "EN 1992-1-1"      # A (Eurocodes): EN 1992-1-1; shear and punching upper bounds for the gross-failure ratio
     allow_bending_MPa: {timber: 10, steel: 150, masonry: 0.25, stone: 1.0}   # est. allowable stresses
+    # Gross-failure ratio only (grader v5.0): grades and reinforcement are not drawn, so the most favourable reading is
+    # the highest common structural grade, scaled from the allowables above (timber 10 MPa ~ C24, fm,k 24 MPa;
+    # steel 150 MPa ~ S235 / A36): timber C40 / LVL class (fm,k 40: 10 x 40/24), steel S355 / A992 Gr 50 (150 x 355/235)
+    allow_bending_upper_MPa: {timber: 16.7, steel: 227}
+    bending_upper: {as_max: 0.04, fyk_MPa: 500}   # concrete: As + As' <= 4% of the gross section (EN 1992-1-1 9.2.1.1 (3))
   compression:
     allow_MPa: {concrete: 10, masonry: 1.5, stone: 4.0, timber: 8.0, steel: 140}   # est. service stresses
+    # gross failure (block) uses the largest service stress the design codes allow for the section as drawn (its
+    # grade is not drawn), the allowable above scaled by grade: concrete C50/60 (EN 1992-1-1, x 50/25), masonry of
+    # strong units (fb ~25 MPa in M12 mortar: fk ~11 MPa by EN 1996-1-1 3.6.1.2, / gamma_M 2.0 / load factor 1.4),
+    # dressed stone ashlar, timber C40 (fc,0,k 26 vs C24 21 MPa, EN 338), steel S355 (x 355/235); buckling against
+    # the Euler load itself
+    allow_upper_MPa: {concrete: 20, masonry: 4.0, stone: 8.0, timber: 9.9, steel: 211}
     buckling_fs: 3.0              # est.: Euler load / 3
     wall_slenderness_max: 27      # EN 1996-1-1 5.5.1.4: h_ef / t_ef <= 27
     storey_height_m: 3.5          # used when levels give no floor_to_floor

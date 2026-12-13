@@ -103,6 +103,8 @@ DEFAULTS: dict = {
     "max_crossings": 6_000_000,
     "contact_tol_m": 0.08,
     "side_tol_m": 0.06,
+    "pad_gap_m": 0.5,               # a column this far over its own pad: a buried footing (soil or a stub between)
+    "plate_over_ld": 30.0,          # a slab or roof may span over a beam to supports this many depths apart
     "ground_tol_m": 0.10,
     "open_mesh_thickness_m": 0.15,
     "tank_shell_m": 0.01,
@@ -134,6 +136,7 @@ DEFAULTS: dict = {
     "strength": {"load_factor": 1.4, "concrete_fck_MPa": 25.0, "concrete_k": 0.15,
                  "allow_bending_MPa": {"timber": 10.0, "steel": 150.0, "masonry": 0.25, "stone": 1.0}},
     "compression": {"allow_MPa": {"concrete": 10.0, "masonry": 1.5, "stone": 4.0, "timber": 8.0, "steel": 140.0},
+                    "allow_upper_MPa": {"concrete": 20.0, "masonry": 4.0, "stone": 8.0, "timber": 9.9, "steel": 211.0},
                     "buckling_fs": 3.0, "wall_slenderness_max": 27.0, "storey_height_m": 3.5},
     "cantilever_backspan": None,
     "foundations": {"overload_zero_at": 2.0, "subgrade_k_MN_m3": 30.0, "block_m": 0.25,
@@ -312,6 +315,8 @@ class _El:
     flags: list = field(default_factory=list)
     centroid: tuple = (0.0, 0.0, 0.0)
     struct_frac_fav: float | None = None   # timber with insulation against it: may be a rafter or joist zone
+    struct_t: float = 0.0                  # sum of the structural layers' thicknesses (0 without layers)
+    layers_t: float = 0.0                  # sum of all layers' thicknesses (0 without layers)
 
 
 def _num(x, default=0.0) -> float:
@@ -401,7 +406,7 @@ def _element_props(e, cfg) -> _El:
     except Exception:
         cen = tuple(float(v) for v in m.bounds.mean(0))
     return _El(e.id, e.type, mat, e.meta, solid, vol, gamma, vol * gamma, struct_frac, smat, water, flags, cen,
-               frac_fav)
+               frac_fav, struct_t, tot)
 
 
 def _is_frame(el: _El) -> bool:
@@ -595,11 +600,17 @@ def _site_vec(fn, x, y):
 
 
 # ---------------------------------------------------------------- supports
-def _best_support(M: _Model, qcell, qelem, qz, qtop=None, mode="bearing", chunk=400_000):
+def _best_support(M: _Model, qcell, qelem, qz, qtop=None, mode="bearing", chunk=400_000, fav=()):
     """For each query (cell, element, underside z): the element whose material reaches that underside from
-    below (or, mode 'contact', touches the element's z range at all). Returns element index or -1."""
+    below (or, mode 'contact', touches the element's z range at all). Returns element index or -1.
+    A support's material must start at least 2 cm below the underside (an element beside it at the same level is not
+    under it). Favourable readings (`fav`, for the uncertainty reruns only): "thin" also accepts material thinner than
+    that lying wholly under the underside (a 6 mm flange); "overlap" also accepts material that starts at the
+    underside's level (a post cast through a slab, a column fused into a wall corner); "pad" lets a column bear on
+    a footing up to `pad_gap_m` under it (a buried pad with soil or an undrawn stub between)."""
     out = np.full(len(qcell), -1, np.int64)
     tol, eps = float(M.cfg["contact_tol_m"]), 0.02
+    fav = set(fav or ())
     for s in range(0, len(qcell), chunk):
         sl = slice(s, s + chunk)
         q, k = M.pairs(qcell[sl])
@@ -611,7 +622,16 @@ def _best_support(M: _Model, qcell, qelem, qz, qtop=None, mode="bearing", chunk=
         z = qz[sl][q]
         if mode == "bearing":
             elig = np.where(M.light_query[qe], M.can_support[B] | M.attached[qe], M.can_support_heavy[B])
-            ok = (B != qe) & (b0 < z - eps) & (b1 >= z - tol) & elig
+            low = b0 < z - eps
+            if "thin" in fav:
+                low |= b1 <= z + 1e-3
+            if "overlap" in fav:
+                low |= b0 <= z + 1e-3
+            tl = tol
+            if "pad" in fav:
+                pad = (M.types[qe] == "column") & (M.types[B] == "foundation")
+                tl = np.where(pad, max(tol, float(M.cfg.get("pad_gap_m", 0.5))), tol)
+            ok = (B != qe) & low & (b1 >= z - tl - 1e-6) & elig
             gap = np.abs(b1 - z)
         else:
             zt = qtop[sl][q]
@@ -661,32 +681,46 @@ class _Supports:
     sup_mask: list      # per element: bool over its own cells, True where something is under it
 
 
-def _find_supports(M: _Model, ground_band=None) -> _Supports:
+def _find_supports(M: _Model, ground_band=None, fav=()) -> _Supports:
     """Bearing supports of every element (and side contacts in a ring around it). `ground_band` (m): bear on the
-    terrain also within this plus the terrain grid's relief at each point (the load path's uncertainty band)."""
+    terrain also within this plus the terrain grid's relief at each point (the load path's uncertainty band). `fav`:
+    favourable readings of _best_support, and "subbase": a floor or paving on grade (and an untyped 'other' element)
+    bears on its sub-base within `subbase_m` plus the terrain grid's relief (the band's reading of the sub-base);
+    "linear": the band adds the spread among linear readings of the grid (_terrain_spread_at), not the relief."""
     n = M.n
+    fav = set(fav or ())
     tol_g = float(M.cfg["ground_tol_m"])
-    r = max(1, int(math.ceil(float(M.cfg["side_tol_m"]) / M.step)))
+    r = max(1, int(math.ceil(float(M.cfg["side_tol_m"]) / M.step - 1e-9)))
     qc = np.concatenate(M.cells)
     qe = np.concatenate([np.full(len(M.cells[k]), k, np.int64) for k in range(n)])
     qz = np.concatenate(M.cz0)
-    best = _best_support(M, qc, qe, qz)
+    # a post fused into a host at its own level ("overlap") only where nothing is under it and the ground is not
+    # within reach: otherwise two pieces standing side by side on the ground would bear on each other
+    best = _best_support(M, qc, qe, qz, fav=fav - {"overlap"})
     none = best < 0
     if none.any():
         x, y = M.xy(qc[none])
         g = M.ground_top(x, y)
         # a floor or paving on grade a little above the terrain bears on its sub-base (hardcore, 150-250 mm)
-        tol_e = np.where(np.isin(M.types[qe[none]], SUBBASE_TYPES), max(tol_g, float(M.cfg.get("subbase_m", 0.25))),
-                         tol_g)
+        sub_t = list(SUBBASE_TYPES) + (["other"] if "subbase" in fav else [])
+        on_sub = np.isin(M.types[qe[none]], sub_t)
+        tol_e = np.where(on_sub, max(tol_g, float(M.cfg.get("subbase_m", 0.25))), tol_g)
         if ground_band is not None:
             # where a modelled element stands under the point above the terrain as drawn, the gap is to that element
             # and exact: the band applies only where nothing modelled is under it
-            band_e = float(ground_band) + _terrain_relief_at(M, x, y)
-            band_e = np.where(_over_element(M, qc[none], qe[none], qz[none], g), 0.0, band_e)
+            rel = _terrain_relief_at(M, x, y)
+            over = _over_element(M, qc[none], qe[none], qz[none], g)
+            band_e = np.where(over, 0.0, float(ground_band) + (_terrain_spread_at(M, x, y) if "linear" in fav
+                                                                   else rel))
+            if "subbase" in fav:
+                band_e = np.maximum(band_e, np.where(on_sub & ~over, float(M.cfg.get("subbase_m", 0.25)) + rel, 0.0))
             tol_e = np.maximum(tol_e, band_e)
-        on = np.nan_to_num(qz[none] - g, nan=np.inf) <= tol_e
+        on = np.nan_to_num(qz[none] - g, nan=np.inf) <= tol_e + 1e-6
         b = best[none]
         b[on] = GROUND
+        if "overlap" in fav and (~on).any():
+            ii = np.nonzero(none)[0][~on]
+            b[~on] = _best_support(M, qc[ii], qe[ii], qz[ii], fav=fav)
         best[none] = b
     bounds = np.r_[0, np.cumsum([len(c) for c in M.cells])]
     cell, target, gmask, smask = [], [], [], []
@@ -701,7 +735,7 @@ def _find_supports(M: _Model, ground_band=None) -> _Supports:
     re = np.concatenate(ring_e)
     rz0 = np.concatenate(ring_z0)
     rz1 = np.concatenate(ring_z1)
-    rbest = _best_support(M, rc, re, rz0)
+    rbest = _best_support(M, rc, re, rz0, fav=fav)
     rb = np.r_[0, np.cumsum([len(c) for c in ring_c])]
     for k in range(n):
         b = best[bounds[k]:bounds[k + 1]]
@@ -824,6 +858,18 @@ def _axis_u(M: _Model, k: int):
     ev, evec = np.linalg.eigh(np.cov(pts.T))
     u = pts @ evec[:, 1]
     return u - u.min(), float(np.ptp(u)) + M.step
+
+
+def _axis_proj(M: _Model, k: int, cells):
+    """Positions of arbitrary cells along element k's long axis, in the frame of _axis_u."""
+    x, y = M.xy(M.cells[k])
+    qx, qy = M.xy(np.asarray(cells, np.int64))
+    if len(x) < 3:
+        return np.zeros(len(qx))
+    pts = np.column_stack([x - x.mean(), y - y.mean()])
+    ev, evec = np.linalg.eigh(np.cov(pts.T))
+    a = evec[:, 1]
+    return np.column_stack([qx - x.mean(), qy - y.mean()]) @ a - float((pts @ a).min())
 
 
 def _opening_below(M: _Model, k: int) -> float:
@@ -1112,9 +1158,10 @@ def _applied_loads(M: _Model, sub, cfg, notes: list):
         qr = q_roof if M.els[k].type in ("roof", "slab", "stair", "ramp") else 0.0  # maintenance load on roofs only
         if qr > 0:
             roof_area += float(bare.sum()) * ca
-            np.add.at(live[k], idx[bare], qr * ca)
-        qbase = np.where(bare, qr, qexist)
-        np.add.at(snow[k], idx, np.maximum(0.0, sv - qbase) * ca)
+        # a bare roof carries its imposed load or snow, whichever is larger, never both (ASCE 7 2.3.1 "Lr or S"; EN
+        # 1991-1-1 3.3.2 (1)): the roof variable load, in the snow component (S); a covered top (a roof terrace, a
+        # room's floor) carries the room's imposed load (L) and the snow beyond it
+        np.add.at(snow[k], idx, np.where(bare, np.maximum(qr, sv), np.maximum(0.0, sv - qexist)) * ca)
     if n_missing:
         notes.append(f"{n_missing} space(s) without a plan polygon or level: no imposed load placed for them")
     if live_floorless > 1.0:
@@ -1318,6 +1365,7 @@ def _takedown(M: _Model, S: _Supports, sub, cfg) -> Takedown:
                   (ground_cells, ground_load))
     td._grounded = grounded
     td._recv_pp = recv_pp
+    td._sub = sub
     td._edges = edges
     td._order = order
     return td
@@ -1740,7 +1788,8 @@ def _check_weight(td: Takedown, sub, site, cfg) -> Check:
     claim = ((sub.design or {}).get("claims") or {}).get("self_weight_kN")
     mats = ", ".join(f"{m} {v:.0f}" for m, v in sorted(by_mat.items(), key=lambda kv: -kv[1])[:6])
     d = (f"self-weight {T['dead_kN']:.0f} kN ({mats}); imposed {T['live_kN']:.0f} kN incl. water "
-         f"{T['water_kN']:.0f} kN; snow {T['snow_kN']:.0f} kN; roof area {T['roof_area_m2']:.0f} m2. "
+         f"{T['water_kN']:.0f} kN; roof imposed load or snow, whichever is larger, {T['snow_kN']:.0f} kN; roof area "
+         f"{T['roof_area_m2']:.0f} m2. "
          f"Claimed self_weight_kN: {claim if claim is not None else 'none'}.")
     if open_ids:
         d += f" Open meshes estimated: {_fmt_ids(open_ids)}."
@@ -1844,18 +1893,86 @@ def _terrain_relief_at(M: _Model, x, y) -> np.ndarray:
     return out
 
 
-def _grounded_with_tol(td: Takedown, tol: float, ground_band=None) -> np.ndarray:
+def _terrain_spread_at(M: _Model, x, y) -> np.ndarray:
+    """How far the linear readings of the terrain grid (bilinear, or either triangulation of the cell) can differ at
+    each point: |z00 + z11 - z01 - z10| / 2, the gap between the two triangulations at the cell's centre (0 on a
+    planar cell, however steep, and 0 outside the grid). A terrain surface is not read as steps, so this, not the
+    nodes' relief, bounds the level where a span may bear on the ground in the favourable reading."""
+    x = np.atleast_1d(np.asarray(x, float))
+    y = np.atleast_1d(np.asarray(y, float))
+    site = M.site
+    z = getattr(site, "_z", None)
+    out = np.zeros(x.shape)
+    if z is None or not len(x):
+        return out
+    s_ = float(site._s)
+    fx, fy = (x - float(site._x0)) / s_, (y - float(site._y0)) / s_
+    ny, nx = z.shape
+    ok = (fx >= -1e-9) & (fx <= nx - 1 + 1e-9) & (fy >= -1e-9) & (fy <= ny - 1 + 1e-9)
+    i = np.clip(np.floor(fx[ok]).astype(int), 0, nx - 2)
+    j = np.clip(np.floor(fy[ok]).astype(int), 0, ny - 2)
+    out[ok] = np.abs(z[j, i] + z[j + 1, i + 1] - z[j, i + 1] - z[j + 1, i]) / 2.0
+    return out
+
+
+def _grounded_with_tol(td: Takedown, tol: float, ground_band=None, fav=(), side_tol=None) -> np.ndarray:
     """Grounding again with the contact tolerance widened to `tol` (same eligibility rules) and, with `ground_band`
-    (m), bearing on the terrain within it plus the terrain grid's relief at each point."""
+    (m), bearing on the terrain within it plus the terrain grid's relief at each point; `fav`: favourable readings
+    of the bearing search (_find_supports); `side_tol`: the side ring widened to it."""
     M = td.model
     old = M.cfg
     try:
         M.cfg = dict(old, contact_tol_m=float(tol))
-        S2 = _find_supports(M, ground_band)
+        if side_tol is not None:
+            M.cfg["side_tol_m"] = max(float(old["side_tol_m"]), float(side_tol))
+        S2 = _find_supports(M, ground_band, fav=fav)
         _side_frames(M, S2)
         return _grounded(M.n, S2)
     finally:
         M.cfg = old
+
+
+def _sparse_open_under(td: Takedown, ks, band: float) -> dict:
+    """{k: text} for the elements in ks whose bottom lies within `band` of the level of an open (zero-thickness)
+    floor, slab, paving, site or foundation mesh whose plan extent covers it while the raster resolves under a quarter
+    of that mesh (a sheet the grid samples only where it crosses cell centres): whether k stands on it is not
+    measured."""
+    M = td.model
+    sub = getattr(td, "_sub", None)
+    if sub is None or not len(ks):
+        return {}
+    out = {}
+    cand = []
+    for j in range(M.n):
+        el = M.els[j]
+        if el.solid or el.type not in ("slab", "site", "foundation", "floor", "paving"):
+            continue
+        e = sub.elements.get(M.ids[j]) if hasattr(sub.elements, "get") else None
+        if e is None:
+            continue
+        try:
+            (x0, y0, z0), (x1, y1, z1) = e.mesh.bounds
+            plan = float(e.mesh.area)
+        except Exception:
+            continue
+        if plan <= 0 or len(M.cells[j]) * M.cell_area >= 0.25 * plan:
+            continue
+        cand.append((j, x0, y0, z0, x1, y1, z1, len(M.cells[j]) * M.cell_area / plan))
+    if not cand:
+        return {}
+    for k in ks:
+        if not len(M.cells[k]):
+            continue
+        x, y = M.xy(M.cells[k])
+        zb = float(np.min(M.cz0[k]))
+        for j, x0, y0, z0, x1, y1, z1, cov in cand:
+            if j == k:
+                continue
+            inside = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+            if inside.mean() >= 0.5 and z0 - band <= zb <= z1 + band:
+                out[k] = f"open mesh {M.ids[j]}, which the raster resolves over {cov:.0%} of its area"
+                break
+    return out
 
 
 def _check_load_path(td: Takedown, sub, site, cfg) -> Check:
@@ -1894,10 +2011,18 @@ def _check_load_path(td: Takedown, sub, site, cfg) -> Check:
     # Uncertainty band: a gap to another element is exact up to the screed and finishes a model may leave out
     # (`build_up_m`); a gap to the terrain also up to the terrain grid's relief there (the four nodes around the
     # point), because the contract does not say how the grid is interpolated between its nodes
+    # the favourable reading also lets material thinner than 2 cm under an underside bear (a steel flange), a post
+    # bear on a host it is cast through or fused into (starting at its own level), a column bear on its own footing up
+    # to `pad_gap_m` under it (a buried pad), an untyped element bear on its sub-base, and widens the side ring by one
+    # raster step (plan positions are measured to the grid)
+    side_b = float(cfg.get("side_tol_m", M.cfg["side_tol_m"])) + M.step
     try:
-        g2 = _grounded_with_tol(td, band, ground_band=band)
+        g2 = _grounded_with_tol(td, band, ground_band=band, fav=("thin", "overlap", "subbase", "pad"), side_tol=side_b)
     except Exception:
         g2 = np.zeros(M.n, bool)
+    sparse = _sparse_open_under(td, [k for k, _ in bad], band)
+    for k in sparse:
+        g2[k] = True
     bad.sort(key=lambda t: (bool(g2[t[0]]), -t[1]))   # those outside the band first
     ev = []
     for k, load in bad[:8]:
@@ -1905,13 +2030,16 @@ def _check_load_path(td: Takedown, sub, site, cfg) -> Check:
         rel = f", terrain grid relief there {rl:.2f} m" if what == "the terrain" else ""
         ev.append(f"{M.ids[k]} ({M.els[k].type}, carries {load:.1f} kN; "
                   + (f"{gap:.2f} m above {what}{rel}" if math.isfinite(gap) else "nothing below it")
+                  + (f"; over {sparse[k]}" if k in sparse else "")
                   + ("; within the uncertainty band)" if g2[k] else ")"))
     d += "; primary structure with no path: " + "; ".join(ev) + (f" (+{len(bad) - 8} more)" if len(bad) > 8 else "")
     if all(g2[k] for k, _ in bad):
         return Check(name, GROUP, frac, f"not verified: every primary element without a path stands within "
-                     f"{band:g} m of a support (screed and finishes the model may leave out), or within {band:g} m "
-                     f"plus the terrain grid's relief under it of the terrain (the contract does not say how the grid "
-                     f"is interpolated). " + d, 1.0, value=frac, source="regulations A", passed=None,
+                     f"{band:g} m of a support (screed and finishes the model may leave out; a post through or fused "
+                     f"into its host, a column up to {float(M.cfg.get('pad_gap_m', 0.5)):g} m over its own footing, "
+                     f"side contacts within {side_b:.2f} m), within {band:g} m plus the terrain grid's relief under it "
+                     f"of the terrain (the contract does not say how the grid is interpolated), or over an open mesh "
+                     f"floor the raster does not resolve. " + d, 1.0, value=frac, source="regulations A", passed=None,
                      outcome="NOT_VERIFIED")
     return Check(name, GROUP, frac, d, 1.0, value=frac, source="regulations A", passed=False)
 
@@ -2017,7 +2145,10 @@ def _cell_section(M: _Model, k: int):
     return te, tm
 
 
-def _element_spans(td: Takedown, k: int, cfg, need_back=False):
+def _element_spans(td: Takedown, k: int, cfg, need_back=False, slice_sup=False):
+    """Strip analysis of element k. `slice_sup` (favourable reading, beams): a slice across the member with any of its
+    cells, or a side contact beside it, over a support is supported across its whole width (a beam bears across its
+    section on a post narrower than it; its edge rows are not cantilevers or long spans of their own)."""
     from scipy import ndimage
 
     M = td.model
@@ -2036,6 +2167,12 @@ def _element_spans(td: Takedown, k: int, cfg, need_back=False):
         ok = (si >= 0) & (si < W) & (sj >= 0) & (sj < H)
         support[sj[ok], si[ok]] = True
         gsup[sj[ok & (st == GROUND)], si[ok & (st == GROUND)]] = True
+        if slice_sup and el.type == "beam" and len(cells) >= 3:
+            u_k, Lk = _axis_u(M, k)
+            u_s = np.clip(_axis_proj(M, k, sc[ok]), 0.0, max(Lk - M.step, 0.0))
+            sl_k = np.floor(u_k / M.step + 1e-9).astype(np.int64)
+            held = np.isin(sl_k, np.unique(np.floor(u_s / M.step + 1e-9).astype(np.int64)))
+            support[jj[held], ii[held]] = True
     ca = M.cell_area
     own = td.applied[k]
     rec = td.received[k]
@@ -2240,26 +2377,19 @@ def _moment_util(sp: dict, el: _El, cfg, want_moment=False):
         none = none & ~V["bn"]
         Mmax = Mmax.copy()
         Mmax[bn] = np.where(fin, Mv, np.inf)
+    if want_moment == "depth":
+        tg = t.copy()
+        if V is not None:
+            tg[V["bn"]] = tv
+        return np.where(none, np.inf, u), tg
     if want_moment:
         return np.where(none, np.inf, u), np.where(none, np.inf, Mmax)
     return np.where(none, np.inf, u)
 
 
-def _beam_section_util(M: _Model, k: int, Mcell, el: _El, cfg):
-    """Bending utilisation of a beam by whole cross-sections, not by raster strips: for each 1-cell slice across its
-    long axis, the design moment summed over the slice against the section modulus of everything in it (I about the
-    slice's own centroid / the furthest fibre). A beam whose section is not a box on the grid (rotated, tapered at
-    its edges, round, an I) has edge strips only millimetres deep; analysed alone they cannot carry anything, but they
-    are part of one section. Returns per cell (same order as M.cells[k]) the utilisation of its slice."""
-    st = cfg["strength"]
-    step = M.step
-    u_ax, _ = _axis_u(M, k)
-    sl = np.floor(u_ax / step + 1e-9).astype(np.int64)
-    ns = int(sl.max()) + 1 if len(sl) else 0
-    iv = M.ivals(k)
-    idx = np.clip(np.searchsorted(M.cells[k], M.IC[iv]), 0, len(M.cells[k]) - 1)
-    si = sl[idx]
-    z0, z1 = M.Z0[iv], M.Z1[iv]
+def _slice_sections(step, si, z0, z1, ns):
+    """Per slice: section modulus Z (m3) of the intervals (I about the slice's own centroid / the furthest fibre) and
+    the depth from the lowest to the highest fibre."""
     A = np.bincount(si, weights=z1 - z0, minlength=ns)
     Sz = np.bincount(si, weights=(z1 ** 2 - z0 ** 2) / 2.0, minlength=ns)
     zc = np.divide(Sz, A, out=np.zeros(ns), where=A > 0)
@@ -2270,25 +2400,193 @@ def _beam_section_util(M: _Model, k: int, Mcell, el: _El, cfg):
     np.minimum.at(zlo, si, z0)
     np.maximum.at(zhi, si, z1)
     cmax = np.maximum(zhi - zc, zc - zlo)
-    Z = np.divide(I, cmax, out=np.zeros(ns), where=cmax > 0) * el.struct_frac ** 2
+    Z = np.divide(I, cmax, out=np.zeros(ns), where=cmax > 0)
+    return Z, np.maximum(zhi - zlo, 1e-3)
+
+
+def _beam_section_util(M: _Model, k: int, Mcell, el: _El, cfg, extra=None):
+    """Bending utilisation of a beam by whole cross-sections, not by raster strips: for each 1-cell slice across its
+    long axis, the design moment summed over the slice against the section modulus of everything in it (I about the
+    slice's own centroid / the furthest fibre). A beam whose section is not a box on the grid (rotated, tapered at
+    its edges, round, an I) has edge strips only millimetres deep; analysed alone they cannot carry anything, but they
+    are part of one section. Returns per cell (same order as M.cells[k]) the utilisation of its slice, and the same
+    against the largest capacity the design code allows (_cap_upper_factor).
+    `extra` (favourable reading, _beam_extras): "iv" (cell index in k, z0, z1) of a concrete plate cast on a concrete
+    beam, added to its section (a T-beam, flange width the web's); "cap" (u0, u1, kNm, kNm at the upper capacity) the
+    bending capacity of plates on the beam that also bear at both its ends (they span along it with it), added to the
+    slices between its outermost supports. Each slice takes the largest of the readings."""
+    st = cfg["strength"]
+    step = M.step
+    lf = float(st["load_factor"])
+    u_ax, _ = _axis_u(M, k)
+    sl = np.floor(u_ax / step + 1e-9).astype(np.int64)
+    ns = int(sl.max()) + 1 if len(sl) else 0
+    iv = M.ivals(k)
+    idx = np.clip(np.searchsorted(M.cells[k], M.IC[iv]), 0, len(M.cells[k]) - 1)
+    si = sl[idx]
+    z0, z1 = M.Z0[iv], M.Z1[iv]
     fin = np.isfinite(Mcell)
     Ms = np.bincount(sl[fin], weights=Mcell[fin] * step, minlength=ns)
     has = np.bincount(sl[fin], minlength=ns) > 0
     mat = el.smat or "masonry"
-    if mat == "concrete":
-        depth = np.maximum(zhi - zlo, 1e-3)
-        dd = np.maximum(0.8, 1.0 - 0.04 / depth)
-        cap = float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * 6.0 * Z * dd * dd
-        us = float(st["load_factor"]) * Ms / np.maximum(cap, 1e-12)
+
+    def cap_service(Z, depth):
+        """Capacity in the units of the service moment Ms (concrete: design resistance / load factor)."""
+        if mat == "concrete":
+            dd = np.maximum(0.8, 1.0 - 0.04 / depth)
+            return float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * 6.0 * Z * dd * dd / lf
+        return float(st["allow_bending_MPa"].get(mat, 0.25)) * 1000.0 * Z
+
+    Z, depth = _slice_sections(step, si, z0, z1, ns)
+    Z = Z * el.struct_frac ** 2
+    cap = cap_service(Z, depth)
+    cap_ub = cap / _cap_upper_factor(mat, depth, cfg)
+    if extra:
+        if extra.get("iv") is not None and len(extra["iv"][0]):
+            ci, e0, e1 = extra["iv"]
+            ZT, dT = _slice_sections(step, np.concatenate([si, sl[ci]]), np.concatenate([z0, e0]),
+                                     np.concatenate([z1, e1]), ns)
+            ZT = ZT * el.struct_frac ** 2
+            cT = cap_service(ZT, dT)
+            cap = np.maximum(cap, cT)
+            cap_ub = np.maximum(cap_ub, cT / _cap_upper_factor(mat, dT, cfg))
+        if extra.get("cap") is not None:
+            u0, u1, cp, cp_ub = extra["cap"]
+            us_ = (np.arange(ns) + 0.5) * step
+            inr = (us_ >= u0) & (us_ <= u1)
+            base = cap_service(Z, depth)
+            cap = np.where(inr, np.maximum(cap, base + cp), cap)
+            cap_ub = np.where(inr, np.maximum(cap_ub, base / _cap_upper_factor(mat, depth, cfg) + cp_ub), cap_ub)
+    us = np.where(has, Ms / np.maximum(cap, 1e-12), np.inf)
+    us_ub = np.where(has, Ms / np.maximum(cap_ub, 1e-12), np.inf)
+    return us[sl], us_ub[sl]
+
+
+def _rest_on(S: _Supports, n: int) -> dict:
+    """{element: [elements resting on it]} from the support edges of S."""
+    out: dict = {}
+    for j in range(n):
+        for t in np.unique(S.target[j]):
+            if t >= 0 and t != j:
+                out.setdefault(int(t), []).append(j)
+    return out
+
+
+def _plate_cap_m(M: _Model, p: int, cfg):
+    """Bending capacity of plate p per metre width (kNm/m) in service units (concrete: design resistance / load
+    factor), and at the largest capacity the code allows; its structural depth."""
+    st = cfg["strength"]
+    el = M.els[p]
+    t = max(float(np.median(M.ct[p])) * el.struct_frac, 1e-3)
+    if el.smat == "concrete":
+        d = float(_eff_depth(np.array(t)))
+        c = float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * 1000.0 * d * d / float(st["load_factor"])
     else:
-        f = float(st["allow_bending_MPa"].get(mat, 0.25)) * 1000.0
-        us = Ms / np.maximum(Z * f, 1e-12)
-    us = np.where(has, us, np.inf)
-    return us[sl]
+        c = float(st["allow_bending_MPa"].get(el.smat or "masonry", 0.25)) * 1000.0 * t * t / 6.0
+    return c, c / float(_cap_upper_factor(el.smat or "masonry", np.array(t), cfg)), t
+
+
+def _beam_extras(td: Takedown, k: int, cfg, rest_on: dict, why: dict):
+    """Favourable section readings of beam k for _beam_section_util (see there): a concrete slab or roof cast on a
+    concrete beam (its underside within `contact_tol_m` of the beam's top where it rests on it) is the flange of a
+    T-beam; a slab or roof resting on the beam that also bears at both of the beam's ends (on the beam's own end
+    supports, or on the beam right over them, at its outermost supports) spans along it with it, over its
+    tributary width (the plate area that sends its load to the beam / the beam's span). Notes what applied in why[k].
+    "Right over them": the plate rests on the beam within a side tolerance plus one cell of the beam's support
+    cells at that end (a canopy on a girder over its posts), so its load there goes straight into the support.
+    A beam whose supports all lie within 1 m and that reaches 1 m or more past them is a cantilever: a plate resting
+    on it that also bears on (or right beside) those supports cantilevers along it with it, over its whole length,
+    with the tributary width the plate area it loads / the cantilever's length (a roof deck on cantilever rafters
+    built into the same wall)."""
+    from scipy.spatial import cKDTree
+
+    M, S = td.model, td.supports
+    el = M.els[k]
+    tol = float(cfg["contact_tol_m"])
+    out = {}
+    plates = [p for p in rest_on.get(k, ()) if M.types[p] in PLATE_TYPES and M.els[p].smat]
+    if not plates:
+        return out
+    ck = M.cells[k]
+    # T-beam: concrete plate cast on a concrete beam
+    if el.smat == "concrete":
+        ci_l, e0_l, e1_l, ids = [], [], [], []
+        for p in plates:
+            if M.els[p].smat != "concrete":
+                continue
+            on = np.unique(S.cell[p][S.target[p] == k])
+            on = on[np.isin(on, ck)]
+            if not len(on):
+                continue
+            ivp = M.ivals(p)
+            sel = np.isin(M.IC[ivp], on)
+            cc, pz0, pz1 = M.IC[ivp][sel], M.Z0[ivp][sel], M.Z1[ivp][sel]
+            ik = np.clip(np.searchsorted(ck, cc), 0, len(ck) - 1)
+            top = M.cz1[k][ik]
+            good = (pz0 - top <= tol + 1e-6) & (pz0 - top >= -0.02) & (pz1 > top + 0.01)
+            if not good.any():
+                continue
+            fr = M.els[p].struct_frac
+            ci_l.append(ik[good])
+            e0_l.append(top[good])
+            e1_l.append(pz0[good] + (pz1[good] - pz0[good]) * fr)
+            ids.append(M.ids[p])
+        if ci_l:
+            out["iv"] = (np.concatenate(ci_l), np.concatenate(e0_l), np.concatenate(e1_l))
+            why.setdefault(k, set()).add("T-beam with " + "/".join(ids[:2]))
+    # plates spanning along the beam with it
+    sc, st_ = S.cell[k], S.target[k]
+    if len(sc) == 0:
+        return out
+    u_s = _axis_proj(M, k, sc)
+    u0, u1 = float(u_s.min()), float(u_s.max())
+    _, L = _axis_u(M, k)
+    # supports all within 1 m: a cantilever (or a member balanced on one support) if it reaches 1 m past them;
+    # the plate then cantilevers along it with it from those supports, over its whole length
+    cant = u1 - u0 < 1.0
+    if cant and L - (u1 - u0) < 1.0:
+        return out
+    e = max(0.5, 2 * M.step)
+    near = max(float(M.cfg["side_tol_m"]), M.step) + M.step
+    ends = []
+    for sel in ((np.ones(len(sc), bool),) if cant else (u_s <= u0 + e, u_s >= u1 - e)):
+        ex, ey = M.xy(sc[sel])
+        ends.append(({int(t) for t in np.unique(st_[sel]) if t != k}, cKDTree(np.column_stack([ex, ey]))))
+    span = max(L - (u1 - u0), M.step) if cant else max(u1 - u0, M.step)
+    cp = cp_ub = 0.0
+    ids = []
+    for p in plates:
+        tp = {int(t) for t in np.unique(S.target[p])}
+        on = S.cell[p][S.target[p] == k]
+        ox, oy = M.xy(on)
+        okend = []
+        for tset, tree in ends:
+            # on the beam's own end supports, or on the beam right over (beside) them
+            okend.append(bool(tp & tset) or (len(on) > 0 and float(tree.query(np.column_stack([ox, oy]))[0].min())
+                                             <= near))
+        if not all(okend) or len(S.cell[p]) == 0:
+            continue
+        sx, sy = M.xy(S.cell[p])
+        px, py = M.xy(M.cells[p])
+        _, nn = cKDTree(np.column_stack([sx, sy])).query(np.column_stack([px, py]))
+        area = float(np.count_nonzero(S.target[p][nn] == k)) * M.cell_area
+        b = area / span
+        if b <= 0:
+            continue
+        c, c_ub, _t = _plate_cap_m(M, p, cfg)
+        cp += c * b
+        cp_ub += c_ub * b
+        ids.append(f"{M.ids[p]} ({b:.1f} m)")
+    if cp > 0:
+        out["cap"] = (0.0, L, cp, cp_ub) if cant else (u0, u1, cp, cp_ub)
+        why.setdefault(k, set()).add("with " + "/".join(ids[:2]) + (" cantilevering along it from its support"
+                                                                    if cant else " spanning along it"))
+    return out
 
 
 def _combos(cfg) -> list:
-    """Ultimate load combinations: factors on G (self weight and dead), Q (imposed), S (snow)."""
+    """Ultimate load combinations: factors on G (self weight and dead), Q (imposed), S (roof imposed load or snow,
+    whichever is larger; snow beyond the imposed load on a covered top)."""
     st = cfg["strength"]
     cs = st.get("combinations")
     if cs:
@@ -2308,6 +2606,64 @@ def _combo_text(cfg) -> str:
 
 def _eff_depth(t):
     return np.maximum(0.8 * t, t - 0.04)
+
+
+def _m_upper_MPa_m2(h, cfg):
+    """Largest design bending resistance per metre width (MNm/m) the governing code permits for a concrete section of
+    depth h (m) whose reinforcement is not drawn (the most favourable reading; for the gross-failure ratio only): a
+    doubly reinforced section at the code's maximum steel, As + As' = `as_max` (0.04) x the gross section (EN 1992-1-1
+    9.2.1.1 (3) and 9.3.1.1; ACI 318 gives no cap in beams and slabs, so the same 4% is used as the practical limit), d
+    as for the section as drawn and d' = h - d (the same cover to both faces). EN 1992-1-1: the concrete part at the
+    balanced limit K' = 0.167 (x = 0.45 d, rectangular block 0.8 x, 0.567 fck), fyd = fyk / 1.15; ACI 318-19 / 318-14
+    (SNI 2847): tension-controlled, eps_t = 0.005 (c = 0.375 d, phi 0.9), 0.85 f'c over beta1 c. The tension steel
+    balances the concrete block; the rest is split so that the compression steel (stress from the strain at d', capped
+    at yield) and the extra tension steel form a couple over d - d'."""
+    st = cfg["strength"]
+    up = st.get("bending_upper") or {}
+    fck = float(st["concrete_fck_MPa"])
+    h = np.maximum(np.asarray(h, float), 1e-3)
+    d = _eff_depth(h)
+    d2 = h - d
+    es = 200000.0
+    as_max = float(up.get("as_max", 0.04)) * h
+    if _concrete_code(cfg) == "EC2":
+        fyd = float(up.get("fyk_MPa", 500.0)) / 1.15
+        x = 0.45 * d
+        C = 0.567 * fck * 0.8 * x                 # MN per m width
+        Mc = C * (d - 0.4 * x)
+        eps_c, phi = 0.0035, 1.0
+    else:
+        fyd = float(up.get("fy_MPa", 420.0))
+        b1 = min(0.85, max(0.65, 0.85 - 0.05 * (fck - 28.0) / 7.0))
+        x = 0.375 * d
+        C = 0.85 * fck * b1 * x
+        Mc = C * (d - b1 * x / 2.0)
+        eps_c, phi = 0.003, 0.9
+    as_bal = C / fyd
+    fsc = np.clip(es * eps_c * (x - d2) / np.maximum(x, 1e-9), 0.0, fyd)
+    as2 = np.maximum(as_max - as_bal, 0.0) / (1.0 + fsc / fyd)
+    M = Mc + as2 * fsc * np.maximum(d - d2, 0.0)
+    # less steel than the balanced amount (never at 4%, kept for completeness): singly reinforced with all of it
+    short = as_max < as_bal
+    if np.any(short):
+        xs = as_max * fyd / np.maximum(C / np.maximum(x, 1e-9), 1e-9)
+        M = np.where(short, as_max * fyd * (d - (0.4 if eps_c == 0.0035 else b1 / 2.0) * xs), M)
+    return phi * M
+
+
+def _cap_upper_factor(mat, h, cfg):
+    """Bending capacity as drawn / the largest the design code allows, per unit width of a section of depth h (m), for
+    the gross-failure ratio: concrete 0.15 fck b d2 against _m_upper_MPa_m2; timber and steel, whose grades are not
+    drawn, against the highest common structural grade (`strength.allow_bending_upper_MPa`); others 1."""
+    st = cfg["strength"]
+    h = np.maximum(np.asarray(h, float), 1e-3)
+    if mat == "concrete":
+        d = _eff_depth(h)
+        cap = float(st["concrete_k"]) * float(st["concrete_fck_MPa"]) * d * d
+        return np.minimum(1.0, cap / np.maximum(_m_upper_MPa_m2(h, cfg), 1e-12))
+    lo = float((st.get("allow_bending_MPa") or {}).get(mat, 0.25))
+    up = float((st.get("allow_bending_upper_MPa") or {}).get(mat, lo))
+    return np.full(h.shape, min(1.0, lo / up) if up > 0 else 1.0)
 
 
 def _vrdc_MPa(t, cfg, rho=None):
@@ -2354,7 +2710,7 @@ def _v_upper_MPa(t, cfg):
     else:
         with_links = 0.75 * (0.29 + 0.66) * sq
         without = np.full(t.shape, 0.75 * 0.29 * sq)
-    links = t >= float(st.get("shear_links_min_t_m", 0.20)) - 1e-9
+    links = t >= float(st.get("shear_links_min_t_m", 0.20)) - 1e-4   # a mesh exported in float32: 0.19999997 m
     return np.where(links, with_links, without)
 
 
@@ -2379,9 +2735,11 @@ def _punch_upper_ratio(V, a, b, frac, beta, d, t, v_ed1, cfg) -> float:
     return beta * V / (b0 * d) / 1000.0 / (0.75 * 0.66 * math.sqrt(fck))
 
 
-def _plate_groups(td: Takedown, cfg) -> list:
+def _plate_groups(td: Takedown, cfg, abut=False) -> list:
     """Slabs and roofs that touch side by side at the same level are one plate (cast together, continuous):
-    groups of element indices, by contact in the load path and overlapping z ranges."""
+    groups of element indices, by contact in the load path and overlapping z ranges. `abut` (favourable reading): also
+    plates of the same structural material whose cells adjoin (8 neighbours) with heights overlapping by 2 cm, though
+    neither rests on the other (a balcony slab beside the floor slab it continues)."""
     M, S = td.model, td.supports
     plates = [k for k in range(M.n) if M.els[k].type in PLATE_TYPES and len(M.cells[k])]
     pset = set(plates)
@@ -2399,6 +2757,21 @@ def _plate_groups(td: Takedown, cfg) -> list:
             if t in pset and t != k:
                 (a0, a1), (b0, b1) = zr[k], zr[t]
                 if min(a1, b1) - max(a0, b0) > 0.02:          # side by side, not one on top of the other
+                    parent[find(k)] = find(t)
+    if abut and len(plates) > 1:
+        hc = np.concatenate([M.cells[k] for k in plates])
+        hz0 = np.concatenate([M.cz0[k] for k in plates])
+        hz1 = np.concatenate([M.cz1[k] for k in plates])
+        ho = np.concatenate([np.full(len(M.cells[k]), k, np.int64) for k in plates])
+        o = np.argsort(hc, kind="stable")
+        H = (hc[o], hz0[o], hz1[o], ho[o])
+        for k in plates:
+            if not M.els[k].smat:
+                continue
+            _, _, hh, ov = _touch(M, k, H)
+            for t in np.unique(hh[ov > 0.02]):
+                t = int(t)
+                if t != k and M.els[t].smat == M.els[k].smat:
                     parent[find(k)] = find(t)
     groups: dict = {}
     for k in plates:
@@ -2516,6 +2889,7 @@ def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> 
         acts[key] = (smooth(Md), smooth(Vd, crit), Rr)
     # punching at column heads (concrete members)
     punch = []
+    edges_ = getattr(td, "_edges", None)
     conc = any((M.els[k].smat or "") == "concrete" for k in members)
     cen = (res.elem_ij[:, ::-1] + 0.5) * res.fe_m
     no_v = ~crit
@@ -2545,7 +2919,12 @@ def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> 
             v_ed = beta_p * V / (frac * u1 * dd) / 1000.0
             v_rd = float(_vrdc_MPa(np.array(tt), cfg))
             r_ub = _punch_upper_ratio(V, a_, b_, frac, beta_p, dd, tt, v_ed, cfg)
-            punch.append((v_ed / v_rd, M.els[col].id, V, v_ed, v_rd, r_ub))
+            # the plate model's reaction can exceed what reaches the column at all (reactions split between a column
+            # and a touching edge member, a sliver of support beside it): the favourable reading caps it at 1.25 x
+            # the takedown's load from these plates into it, factored by 1.5 (above any ULS combination)
+            v_td = 1.5 * sum(float(edges_[p].get(col, 0.0)) for p in members) if edges_ is not None else 0.0
+            capf = min(1.0, 1.25 * v_td / V) if v_td > 0 else 1.0
+            punch.append((v_ed / v_rd, M.els[col].id, V, v_ed, v_rd, r_ub, capf))
             no_v |= np.hypot(cen[:, 0] - cx, cen[:, 1] - cy) < max(a_, b_) / 2 + 2 * dd
     out = {}
     first = True
@@ -2589,14 +2968,17 @@ def _plate_group_rows(td: Takedown, cfg, members: list, roles: dict, limits) -> 
             vcap = f_v * tk / 1.5
             vcap_ub = vcap
         mu = Md[e] / np.maximum(mcap, 1e-9)
+        mub = mu * _cap_upper_factor(mat, tk, cfg)
         vu = np.where(no_v[e], 0.0, Vd[e] / np.maximum(vcap, 1e-9))
         vub = np.where(no_v[e], 0.0, Vd[e] / np.maximum(vcap_ub, 1e-9))
         if unsupported:
             mu = np.full(len(e), np.inf)
+            mub = np.full(len(e), np.inf)
             vu = np.full(len(e), np.inf)
             vub = np.full(len(e), np.inf)
         fin = Leff[np.isfinite(Leff)]
-        out[k] = {"util": util, "mutil": mu, "vutil": vu, "vutil_ub": vub, "punch": punch if first else [],
+        out[k] = {"util": util, "mutil": mu, "mutil_ub": mub, "vutil": vu, "vutil_ub": vub,
+                  "punch": punch if first else [],
                   "span_m": float(fin.max()) if len(fin) else float("inf"),
                   "wmax_mm": float(np.max((wc["self"] + wc["D"] + wc["L"] + wc["S"])[np.unique(e)]) * 1000.0),
                   "group": [M.els[x].id for x in members]}
@@ -2643,12 +3025,31 @@ def _span_analysis(td: Takedown, cfg):
         changed = {k for k in have if float(np.abs(cert["received"][k] - td.received[k]).sum()) > 1e-6}
     only = changed | set(fav)
     td._spans_cert = _span_variant(td, cfg, only, frac=fav, certain=cert) if only else {}
+    # the favourable readings of the elements failing as drawn (bending or one-way shear)
+    win = float(cfg.get("robust_window_m", 1.0))
+    failing = set()
+    for r in rows:
+        if not M.els[r["k"]].smat:
+            continue          # no structural material: not verified whatever the reading, it cannot fail for certain
+        jj, ii = r["sp"]["jx"][r["susp"]], r["sp"]["ix"][r["susp"]]
+        for key in ("mutil", "vutil"):
+            u = r.get(key)
+            if (u is not None and len(u) and len(u) == len(jj)
+                    and _robust(np.asarray(u, float), jj, ii, M.step, win) > 1.0):
+                failing.add(r["k"])
+    td._reads, td._reads_error = {}, ""
+    if failing:
+        try:
+            td._reads = _favourable_readings(td, cfg, failing)
+        except Exception as exc:
+            td._reads_error = f"{type(exc).__name__}: {exc}"[:200]
     return rows
 
 
-def _span_variant(td: Takedown, cfg, only: set, frac=None, certain=None) -> dict:
+def _span_variant(td: Takedown, cfg, only: set, frac=None, certain=None, received=None, fav=False) -> dict:
     """Span rows {k: row} for the elements in `only` (and the plate groups they are in), with element k's structural
-    share of its thickness set to frac[k] and, with `certain`, the received loads replaced by the certain ones."""
+    share of its thickness set to frac[k] and, with `certain`, the received loads replaced by the certain ones (or by
+    `received` = (received, plate-to-plate received)); `fav`: the favourable section readings (_span_rows)."""
     M = td.model
     saved_frac = {}
     saved = (td.received, getattr(td, "_recv_pp", None))
@@ -2658,12 +3059,333 @@ def _span_variant(td: Takedown, cfg, only: set, frac=None, certain=None) -> dict
             M.els[k].struct_frac = float(f)
         if certain is not None:
             td.received, td._recv_pp = certain["received"], certain["recv_pp"]
-        rows, _ = _span_rows(td, cfg, only)
+        if received is not None:
+            td.received, td._recv_pp = received
+        rows, _ = _span_rows(td, cfg, only, fav=fav)
     finally:
         for k, f in saved_frac.items():
             M.els[k].struct_frac = f
         td.received, td._recv_pp = saved
     return {r["k"]: r for r in rows}
+
+
+def _frac_favourable(M: _Model, k: int):
+    """Favourable structural share of element k's mesh thickness, and what it reads: insulation against timber read as
+    solid timber (_element_props), and, where the layers add up to more than the mesh is thick (they cannot all be in
+    it), the structural layers filling the mesh up to their own thickness: min(mesh, structural layers) structural."""
+    el = M.els[k]
+    f, why = el.struct_frac, []
+    if el.struct_frac_fav is not None and el.struct_frac_fav > f + 1e-9:
+        f = el.struct_frac_fav
+        why.append(INSUL_WHY)
+    if el.layers_t > 0 and el.struct_t > 0 and len(M.ct[k]):
+        ctm = float(np.median(M.ct[k]))
+        if ctm > 0 and el.layers_t > ctm + 0.005:
+            s_t = el.struct_t + (max(0.0, (el.struct_frac_fav or 0.0) * el.layers_t - el.struct_t)
+                                 if el.struct_frac_fav is not None else 0.0)
+            f6 = min(1.0, s_t / ctm)
+            if f6 > f + 1e-9:
+                f = f6
+                why.append(f"its layers add up to {el.layers_t:.2f} m in a {ctm:.2f} m mesh: structural depth "
+                           f"{min(ctm, s_t):.2f} m (min of the mesh and its structural layers), not "
+                           f"{el.struct_frac * ctm:.2f} m")
+    return f, why
+
+
+INSUL_WHY = ("the insulation against its timber read as solid timber (rafters or joists with insulation between, which "
+             "the layer list cannot say)")
+
+
+def _fav_takedown(td: Takedown, cfg) -> Takedown:
+    """The takedown under the favourable support reading (for the strength checks' favourable readings): a gap up to
+    `build_up_m` to an element under it is closed by build-up the model may leave out (the contact tolerance widened to
+    it), material thinner than 2 cm wholly under an underside bears (a steel flange), a column bears on its own
+    footing up to `pad_gap_m` under it (a buried pad), and a floor or paving on grade bears on its sub-base within
+    `subbase_m` plus the terrain grid's relief (the terrain band of the load path). Anything else bears on the terrain
+    within `build_up_m` plus the spread among linear readings of the grid (a stair over a steep but planar slope is
+    not propped by the slope's relief). Cached on td."""
+    if getattr(td, "_fav_td", None) is not None:
+        return td._fav_td
+    M = td.model
+    band = float(cfg.get("build_up_m", 0.15))
+    old = M.cfg
+    try:
+        M.cfg = dict(old, contact_tol_m=max(float(old["contact_tol_m"]), band))
+        S1 = _find_supports(M, ground_band=band, fav=("thin", "subbase", "pad", "linear"))
+        side = _side_frames(M, S1)
+    finally:
+        M.cfg = old
+    td1 = _takedown(M, S1, td._sub, cfg)
+    td1._side = side
+    td._fav_td = td1
+    return td1
+
+
+def _touch_takedown(td: Takedown, cfg, ks: set, groups: dict) -> Takedown:
+    """The takedown of td with each element in `ks` framed into what touches it at its own level: its cells within
+    side_tol plus one cell of a grounded structural wall, column, beam, slab or roof outside its plate group (heights
+    overlapping by 2 cm) bear on that element (a slab edge cast into a wall it abuts, a cantilever tip framed into a
+    beam). One read as resting on it carries it instead when its soffit is no more than the contact tolerance above
+    k's (or lower) and it bears on something else too (which frames into which is not drawn); one whose soffit is
+    higher is a member framed into k's side in the ordinary way. One resting on k alone may instead hang from an
+    element resting on it that bears on something else grounded (a steel hanger under a bridge holding a stair
+    carriage): it carries k and hangs from that element."""
+    M, S = td.model, td.supports
+    g = _grounded(M.n, S)
+    cell, target = list(S.cell), list(S.target)
+    rr = max(1, int(math.ceil(float(M.cfg["side_tol_m"]) / M.step - 1e-9))) + 1
+    disk = np.argwhere(_disk(rr)) - rr
+    offs = disk[:, 0] * M.nx + disk[:, 1]
+    tol_c = float(M.cfg["contact_tol_m"])
+    touch, hung = {}, {}
+    for k in sorted(ks):
+        c = M.cells[k]
+        if not len(c):
+            continue
+        grp = set(int(x) for x in groups.get(k, ())) | {k}
+        q = (c[:, None] + offs[None, :]).ravel()
+        qz0, qz1 = np.repeat(M.cz0[k], len(offs)), np.repeat(M.cz1[k], len(offs))
+        qq, kk = M.pairs(q)
+        B = M.IE[kk]
+        ov = np.minimum(M.Z1[kk], qz1[qq]) - np.maximum(M.Z0[kk], qz0[qq])
+        sel = (np.isin(M.types[B], list(TOUCH_TIP)) & M.structural[B] & ~M.frame[B] & (ov > 0.02)
+               & ~np.isin(B, list(grp)) & g[B])
+        idx = np.nonzero(sel)[0]
+        if len(idx):
+            # one resting on k: it may carry k instead when its soffit is within the contact tolerance of k's or
+            # lower (which frames into which is not drawn) and it bears on something besides k
+            keep = np.ones(len(idx), bool)
+            ub = np.unique(B[idx])
+            other, hang = {}, {}
+            for b in ub:
+                b = int(b)
+                tg = target[b]
+                other[b] = bool(np.any((tg == GROUND) | ((tg >= 0) & (tg != k) & g[np.clip(tg, 0, None)])))
+                if not other[b] and np.any(tg == k):
+                    # resting on k alone: it may hang from what rests on it and bears elsewhere (a hanger under a
+                    # bridge holding a stair carriage)
+                    hang[b] = [p for p in range(M.n) if p not in (b, k) and M.structural[p] and np.any(target[p] == b)
+                               and np.any((target[p] == GROUND) | ((target[p] >= 0) & ~np.isin(target[p], [b, k])
+                                                                   & g[np.clip(target[p], 0, None)]))]
+            for n_, i_ in enumerate(idx):
+                b = int(B[i_])
+                if hang.get(b):
+                    continue
+                if np.any(target[b] == k) and (M.Z0[kk[i_]] > qz0[qq[i_]] + tol_c or not other[b]):
+                    keep[n_] = False
+            idx = idx[keep]
+            for b in {int(x) for x in B[idx]} & set(hang):
+                for p in hang[b]:
+                    # b hangs from p; p no longer rests on b, nor on k, which now hangs from it through b
+                    on = target[p] == b
+                    cell[b] = np.concatenate([cell[b], cell[p][on]])
+                    target[b] = np.concatenate([target[b], np.full(int(on.sum()), p, np.int64)])
+                    off = ~on & (target[p] != k)
+                    cell[p], target[p] = cell[p][off], target[p][off]
+                hung[b] = [M.ids[p] for p in hang[b]]
+        if not len(idx):
+            continue
+        own_i = qq[idx] // len(offs)
+        newc, newt = c[own_i], B[idx].astype(np.int64)
+        _, first = np.unique(newc, return_index=True)
+        newc, newt = newc[first], newt[first]
+        cell[k] = np.concatenate([cell[k], newc])
+        target[k] = np.concatenate([target[k], newt])
+        touch[k] = sorted(M.ids[int(j)] + (" hung from " + "/".join(hung[int(j)][:2]) if int(j) in hung else "")
+                          for j in np.unique(newt))
+        for j in np.unique(newt):
+            j = int(j)
+            keep = target[j] != k
+            if not keep.all():
+                cell[j], target[j] = cell[j][keep], target[j][keep]
+    S2 = _Supports(cell, target, S.ground_mask, S.sup_mask)
+    td2 = _takedown(M, S2, td._sub, cfg)
+    td2._side = getattr(td, "_side", None)
+    td2._touch = touch
+    return td2
+
+
+def _ring_sources(td: Takedown) -> set:
+    """(j, k): beam j rests on spanning element k only beside it (side contacts outside k's plan) while j also bears
+    near both of its own ends on other supports. Two members side by side over the same supports: either may carry
+    itself, which carries which is not drawn (the favourable reading for k: it does not carry j)."""
+    M, S = td.model, td.supports
+    out = set()
+    for j in range(M.n):
+        if M.types[j] != "beam" or len(S.cell[j]) == 0 or len(M.cells[j]) < 3:
+            continue
+        tg = S.target[j]
+        ks = [int(t) for t in np.unique(tg) if t >= 0 and t != j and M.types[int(t)] in SPAN_TYPES]
+        if not ks:
+            continue
+        u_s = _axis_proj(M, j, S.cell[j])
+        _, L = _axis_u(M, j)
+        e = max(0.3, 0.15 * L)
+        for k in ks:
+            on = S.cell[j][tg == k]
+            if np.isin(on, M.cells[k]).any():
+                continue
+            other = tg != k
+            if (other & (u_s <= e)).any() and (other & (u_s >= L - M.step - e)).any():
+                out.add((j, k))
+    return out
+
+
+def _plate_over_sources(td: Takedown, ks: set, ld_max: float) -> set:
+    """(p, k): slab or roof p rests on beam k (one of `ks`) and, wherever it does, also bears on grounded supports
+    outside `ks` on both sides of k, no more than ld_max x p's favourable structural depth apart: p may span over k by
+    itself, and which carries which is not drawn (a deck on two bearers with a joist between them; the favourable
+    reading for k: it does not carry p). p's own check reads its supports as drawn."""
+    M, S = td.model, td.supports
+    g = _grounded(M.n, S)
+    out = set()
+    for k in sorted(ks):
+        if M.types[k] != "beam" or len(M.cells[k]) < 3:
+            continue
+        x, y = M.xy(M.cells[k])
+        cx, cy = float(x.mean()), float(y.mean())
+        _, evec = np.linalg.eigh(np.cov(np.column_stack([x - cx, y - cy]).T))
+        a, n_ = evec[:, 1], evec[:, 0]
+        vk = (x - cx) * n_[0] + (y - cy) * n_[1]
+        lo_k, hi_k = float(vk.min()) - M.step / 2, float(vk.max()) + M.step / 2
+        for p in range(M.n):
+            if p == k or M.types[p] not in ("slab", "roof") or not M.structural[p] or len(M.ct[p]) == 0:
+                continue
+            tg, sc = S.target[p], S.cell[p]
+            on = tg == k
+            if not on.any():
+                continue
+            tc = np.clip(tg, 0, None)
+            oth = (tg == GROUND) | ((tg >= 0) & (tg != k) & ~np.isin(tg, list(ks)) & g[tc] & M.structural[tc])
+            if not oth.any():
+                continue
+            depth = _frac_favourable(M, p)[0] * float(np.median(M.ct[p]))
+            if depth <= 0:
+                continue
+            px, py = M.xy(sc)
+            u = np.rint(((px - cx) * a[0] + (py - cy) * a[1]) / M.step).astype(np.int64)
+            v = (px - cx) * n_[0] + (py - cy) * n_[1]
+            uo, vo = u[oth], v[oth]
+            ok = True
+            for ub in np.unique(u[on]):
+                near = np.abs(uo - ub) <= 1
+                left, right = vo[near & (vo < lo_k)], vo[near & (vo > hi_k)]
+                if not len(left) or not len(right) or float(right.min() - left.max()) > ld_max * depth:
+                    ok = False
+                    break
+            if ok:
+                out.add((p, k))
+    return out
+
+
+def _reroute(td: Takedown, pairs: set):
+    """Received loads (full and certain demand) with the support edges in `pairs` removed: what j sent to k goes to
+    j's other supports instead."""
+    M, S = td.model, td.supports
+    S2 = _Supports(list(S.cell), list(S.target), S.ground_mask, S.sup_mask)
+    for j, k in pairs:
+        keep = S2.target[j] != k
+        S2.cell[j], S2.target[j] = S2.cell[j][keep], S2.target[j][keep]
+    full = _propagate(M, S2, td._order, td.applied)
+    cert = _propagate(M, S2, td._order, td.applied, skip=frozenset(_uncertain_edges(td)))
+    return (full["received"], full["recv_pp"]), (cert["received"], cert["recv_pp"])
+
+
+def _favourable_readings(td: Takedown, cfg, only: set) -> dict:
+    """The most favourable credible reading of what the model was not told, for the elements in `only` (those failing
+    as drawn): {k: {"full": [(reading, row)], "cert": [(reading, row)], "why": {reading: set of texts}}}. Two support
+    readings, as drawn and with the build-up band (_fav_takedown); in both, the favourable structural depth
+    (_frac_favourable), the favourable section readings (_span_rows fav) and side-by-side beams carrying themselves
+    (_ring_sources); "full" under the whole demand, "cert" under the demand known for certain (_certain_loads)."""
+    M = td.model
+    frac, fwhy = {}, {}
+    for k in range(M.n):
+        if M.types[k] in SPAN_TYPES:
+            f, w = _frac_favourable(M, k)
+            if f > M.els[k].struct_frac + 1e-9:
+                frac[k], fwhy[k] = f, w
+    reads: dict = {}
+    tds = [("as drawn", td)]
+    try:
+        tds.append(("with the build-up band", _fav_takedown(td, cfg)))
+    except Exception as exc:   # the as-drawn reading stands alone; say so
+        td._reads_note = f"band reading failed: {type(exc).__name__}: {exc}"[:200]
+    for name, tdr in tds:
+        _read_one(td, cfg, only, name, tdr, frac, fwhy, reads)
+    # still failing in both: framed into what touches it at its own level (the band's supports and those touches)
+    win = float(cfg.get("robust_window_m", 1.0))
+    still = {k for k in only if k in reads and all(_row_fails(M, rr, win) for _, rr in reads[k]["full"])}
+    td._touched = set()
+    if still:
+        groups = {}
+        for gg in _plate_groups(td, cfg, abut=True):
+            for k in gg:
+                groups[int(k)] = gg
+        try:
+            tdt = _touch_takedown(tds[-1][1], cfg, still, groups)
+        except Exception as exc:
+            td._reads_note = f"touch reading failed: {type(exc).__name__}: {exc}"[:200]
+        else:
+            _read_one(td, cfg, still, "framed into what touches it", tdt, frac, fwhy, reads, base=tds[-1][0])
+            td._touched = set(still)
+    # beams still failing: not carrying a slab or roof that spans over them to supports on both sides
+    still = {k for k in only if k in reads and M.types[k] == "beam"
+             and all(_row_fails(M, rr, win) for _, rr in reads[k]["full"])}
+    if still:
+        try:
+            tdo = tds[-1][1]
+            over = _plate_over_sources(tdo, still, float(cfg.get("plate_over_ld", 30.0)))
+        except Exception as exc:
+            td._reads_note = f"plate-over reading failed: {type(exc).__name__}: {exc}"[:200]
+        else:
+            ks = {k for _, k in over}
+            if ks:
+                _read_one(td, cfg, ks, "with the plate over it spanning to its other supports", tdo, frac, fwhy,
+                          reads, base=tds[-1][0], over=over)
+    return reads
+
+
+def _row_fails(M: _Model, r: dict, win: float) -> bool:
+    """Whether span row r fails in bending or one-way shear (robust utilisation over 1)."""
+    jj, ii = r["sp"]["jx"][r["susp"]], r["sp"]["ix"][r["susp"]]
+    for key in ("mutil", "vutil"):
+        u = r.get(key)
+        if u is not None and len(u) and len(u) == len(jj) and _robust(np.asarray(u, float), jj, ii, M.step, win) > 1.0:
+            return True
+    return False
+
+
+def _read_one(td: Takedown, cfg, only: set, name: str, tdr: Takedown, frac: dict, fwhy: dict, reads: dict,
+              base: str = "", over: set | None = None) -> None:
+    """One favourable reading (support takedown tdr) of the elements in `only`, added to `reads`; `over`: (p, k)
+    plates spanning over beams (_plate_over_sources) that the beams do not carry in this reading."""
+    M = td.model
+    tdr._why = {}
+    pairs = _ring_sources(tdr) | set(over or ())
+    if pairs:
+        full, cert = _reroute(tdr, pairs)
+        for j, k in pairs:
+            tdr._why.setdefault(k, set()).add(
+                f"not carrying {M.ids[j]}, which spans over it to the supports on both sides" if (j, k) in (over or ())
+                else f"not carrying {M.ids[j]} beside it (it bears near both its own ends)")
+    else:
+        c = _certain_loads(tdr)
+        full, cert = (tdr.received, getattr(tdr, "_recv_pp", None)), (c["received"], c["recv_pp"])
+    for key, ld in (("full", full), ("cert", cert)):
+        rr = _span_variant(tdr, cfg, only, frac=frac, received=ld, fav=True)
+        for k, r in rr.items():
+            if k in only:
+                reads.setdefault(k, {"full": [], "cert": [], "why": {}})[key].append((name, r))
+    for k in only:
+        if k in reads:
+            w = set(tdr._why.get(k, set())) | set(fwhy.get(k, []))
+            if name != "as drawn" and (base or name) != "as drawn":
+                w.add(f"supports within the {float(cfg.get('build_up_m', 0.15)):g} m build-up band")
+            tch = (getattr(tdr, "_touch", None) or {}).get(k)
+            if tch:
+                w.add("framed into what touches it at its own level (" + ", ".join(tch[:3])
+                      + (", ..." if len(tch) > 3 else "") + ")")
+            reads[k]["why"][name] = w
 
 
 def _chain_treads(td: Takedown) -> set:
@@ -2706,21 +3428,31 @@ def _clear_span_cells(td: Takedown, k: int, sp: dict, susp, cfg):
     return span & ~under & (gap > band)
 
 
-def _span_rows(td: Takedown, cfg, only=None):
+def _span_rows(td: Takedown, cfg, only=None, fav=False):
     """(rows, embedded beam ids) of the span analysis for every spanning element, or for those in `only` and the
-    plate groups they belong to."""
+    plate groups they belong to. `fav`: the favourable section readings (abutting plates of one material as one plate,
+    beam slices supported across, T-beams and plates spanning along beams: _beam_extras); what applied goes in
+    td._why."""
     M = td.model
     limits = cfg["deflection"]["limits"]
     rows = []
     carriers = _floor_carriers(td)
     chain = _chain_treads(td)
     plate_res = {}
+    why = getattr(td, "_why", None)
+    if why is None:
+        why = td._why = {}
+    rest_on = _rest_on(td.supports, M.n) if fav else {}
     if (cfg.get("plate", {}) or {}).get("enabled", True):
-        for g in _plate_groups(td, cfg):
+        base_groups = {frozenset(g) for g in _plate_groups(td, cfg)} if fav else set()
+        for g in _plate_groups(td, cfg, abut=fav):
             if only is not None and not (set(int(x) for x in g) & only):
                 continue
             roles = {k: ("roof" if M.els[k].type == "roof" else "floor") for k in g}
             plate_res.update(_plate_group_rows(td, cfg, g, roles, limits))
+            if fav and frozenset(g) not in base_groups:
+                for k in g:
+                    why.setdefault(k, set()).add("one plate with the slabs and roofs abutting it")
     embedded = []
     for k in range(M.n):
         el = M.els[k]
@@ -2731,7 +3463,7 @@ def _span_rows(td: Takedown, cfg, only=None):
         if el.type == "beam" and _embedded_share(M, k) >= 0.5:
             embedded.append(el.id)   # a joist or lintel drawn inside a slab, roof or wall: part of it, not alone
             continue
-        sp = _element_spans(td, k, cfg)
+        sp = _element_spans(td, k, cfg, slice_sup=fav)
         role = "roof" if el.type == "roof" else ("floor" if el.type != "beam" or k in carriers else "roof")
         susp = ~(sp["dx"]["kind"] == 1) & ~(sp["dy"]["kind"] == 1)
         clear = _clear_span_cells(td, k, sp, susp, cfg) if k in chain else None
@@ -2744,14 +3476,15 @@ def _span_rows(td: Takedown, cfg, only=None):
             for u in util.values():
                 okc &= u <= 1.0
             rows.append({"k": k, "role": role, "ok": okc, "util": util, "mutil": pr["mutil"][susp],
-                         "vutil": pr["vutil"][susp], "vutil_ub": pr["vutil_ub"][susp], "punch": pr["punch"],
+                         "mutil_ub": pr["mutil_ub"][susp], "vutil": pr["vutil"][susp],
+                         "vutil_ub": pr["vutil_ub"][susp], "punch": pr["punch"],
                          "sp": sp, "susp": susp,
                          "wtot": sum(sp["comps"][c] for c in ("self", "D", "L", "S"))[susp], "method": "plate",
                          "span_m": pr["span_m"], "wmax_mm": pr["wmax_mm"], "group": pr["group"]})
             continue
         if not susp.any():
             rows.append({"k": k, "role": role, "area": np.zeros(0), "ok": np.zeros(0, bool), "util": {},
-                         "mutil": np.zeros(0), "sp": sp, "susp": susp, "wtot": np.zeros(0)})
+                         "mutil": np.zeros(0), "mutil_ub": np.zeros(0), "sp": sp, "susp": susp, "wtot": np.zeros(0)})
             continue
         util = {}
         okc = np.ones(int(susp.sum()), bool)
@@ -2768,12 +3501,16 @@ def _span_rows(td: Takedown, cfg, only=None):
             okc &= u <= 1.0
         if el.type == "beam":
             _, Mc = _moment_util(sp, el, cfg, want_moment=True)
-            mu = _beam_section_util(M, k, Mc, el, cfg)[susp]
+            ex = _beam_extras(td, k, cfg, rest_on, why) if fav else None
+            mu, mub = _beam_section_util(M, k, Mc, el, cfg, ex)
+            mu, mub = mu[susp], mub[susp]
         else:
-            mu = _moment_util(sp, el, cfg)[susp]
+            mu, tg = _moment_util(sp, el, cfg, want_moment="depth")
+            mub = (mu * _cap_upper_factor(el.smat or "masonry", tg, cfg))[susp]
+            mu = mu[susp]
         wtot = sum(sp["comps"][c] for c in ("self", "D", "L", "S"))[susp]
-        rows.append({"k": k, "role": role, "ok": okc, "util": util, "mutil": mu, "sp": sp, "susp": susp,
-                     "wtot": wtot, "clear": clear})
+        rows.append({"k": k, "role": role, "ok": okc, "util": util, "mutil": mu, "mutil_ub": mub, "sp": sp,
+                     "susp": susp, "wtot": wtot, "clear": clear})
     return rows, embedded
 
 
@@ -2821,49 +3558,138 @@ def _robust(u, jj, ii, step: float, win_m: float = 1.0) -> float:
     return max(p90, wv)
 
 
+TOUCH_TIP = ("beam", "column", "wall", "slab", "roof")
+TOUCH_SPAN = ("beam", "column", "wall")
+
+
+def _touch_reason(td: Takedown, k: int, r: dict, group=()) -> str:
+    """Why element k's failure depends on a support direction the drawing does not settle, or "": where it fails
+    (cells over 1 in row r), the free end of a cantilever touches another wall, column, beam, slab or roof at its own
+    level (heights overlapping by 2 cm; the end may be framed into it), or the middle half of a span is crossed or
+    touched at its own level by a wall, column or beam that it does not rest on and that does not simply rest on it
+    (no bearing either way, or one reaching lower than k read as resting on it: which carries which is not drawn)."""
+    M, S = td.model, td.supports
+    sp, susp = r["sp"], r["susp"]
+    u = np.asarray(r.get("mutil", []), float)
+    if not len(u) or len(u) != int(susp.sum()):
+        return ""
+    fail = np.zeros(len(susp), bool)
+    fail[np.nonzero(susp)[0][u > 1.0]] = True
+    if not fail.any():
+        return ""
+    inside, support = sp["inside"], sp["support"]
+    i0, j0 = sp["i0"], sp["j0"]
+    jx, ix = sp["jx"], sp["ix"]
+    pos = {int(c): n for n, c in enumerate(M.cells[k])}
+    rr = max(1, int(math.ceil(float(M.cfg["side_tol_m"]) / M.step - 1e-9))) + 1
+    disk = np.argwhere(_disk(rr)) - rr
+    grp = set(int(g) for g in group) | {k}
+    rest_on_k = {j for j in range(M.n) if np.any(S.target[j] == k)}
+    k_on = {int(t) for t in np.unique(S.target[k]) if t >= 0}
+
+    def hits(cj, ci, kinds, span):
+        """cells (local rows, cols) of k -> first touching element id."""
+        if not len(cj):
+            return ""
+        gc = (cj + j0) * M.nx + (ci + i0)
+        zi = np.array([pos.get(int(c), -1) for c in gc])
+        ok = zi >= 0
+        gc, z0k, z1k = gc[ok], M.cz0[k][zi[ok]], M.cz1[k][zi[ok]]
+        q = (gc[:, None] + (disk[:, 0] * M.nx + disk[:, 1])[None, :]).ravel()
+        qz0, qz1 = np.repeat(z0k, len(disk)), np.repeat(z1k, len(disk))
+        qq, kk = M.pairs(q)
+        B = M.IE[kk]
+        ov = np.minimum(M.Z1[kk], qz1[qq]) - np.maximum(M.Z0[kk], qz0[qq])
+        sel = (np.isin(M.types[B], list(kinds)) & M.structural[B] & ~M.frame[B] & (ov > 0.02)
+               & ~np.isin(B, list(grp)))
+        for b, z0b, zq in zip(B[sel], M.Z0[kk][sel], qz0[qq][sel]):
+            b = int(b)
+            if span:
+                if b in k_on:
+                    continue          # k rests on it: a support
+                if b in rest_on_k and z0b >= zq - 0.02:
+                    continue          # it rests on k in the ordinary way
+            return M.ids[b]
+        return ""
+
+    for d, T in ((sp["dx"], False), (sp["dy"], True)):
+        kind = d["kind"]
+        ins, sup = (inside.T, support.T) if T else (inside, support)
+        _, _, el_, er_, _ = _scan(ins, sup)
+        rows_, cols_ = (ix, jx) if T else (jx, ix)
+        cant = fail & (kind == 3)
+        if cant.any():
+            hasL = d["_lsup"][cant] >= 0
+            rc, cc = rows_[cant], cols_[cant]
+            tip = np.where(hasL, er_[rc, cc], el_[rc, cc])
+            key = np.unique(rc * 100000 + tip)
+            tr, tc = key // 100000, key % 100000
+            cj, ci = (tc, tr) if T else (tr, tc)
+            h = hits(cj, ci, TOUCH_TIP, False)
+            if h:
+                return f"its free end touches {h} at its own level (the end may be framed into it)"
+        spn = fail & (kind == 2)
+        if spn.any():
+            L_, R_ = d["_lsup"][spn], d["_rsup"][spn]
+            p_ = cols_[spn]
+            xi = np.minimum(p_ - L_, R_ - p_) / np.maximum(R_ - L_, 1)
+            mid = xi >= 0.25
+            if mid.any():
+                h = hits(jx[spn][mid], ix[spn][mid], TOUCH_SPAN, True)
+                if h:
+                    return (f"{h} crosses its span at its own level with no bearing either way (which carries which is "
+                            f"not drawn)")
+    return ""
+
+
 def _span_outcome(name, items, tol, what, extra_nv=()):
     """items: dicts {u: robust utilisation as drawn, id, mat: structural material or None, g: grounded, n: cells,
-    mx: cell max, fav: robust utilisation with insulation against timber read as solid timber, cert: robust
-    utilisation of that reading under the demand known for certain, nv: why it cannot be measured or ""}.
-    Returns (outcome ratio, block-gross ratio, passed, outcome, note) for a member check: FAIL on a grounded element
-    with a structural material and a finite robust value above 1 + tol in both readings; within tol of 1: not
-    verified; failing as drawn but not as solid timber: not verified; an element that cannot be measured (no
-    structural material, no span found, treads of a stacked stair with no clear span) and would govern: not verified.
-    The block-gross ratio is the largest `cert` of the elements that can govern (`blk` where given: the same reading
-    against the largest capacity the design code allows for the section as drawn)."""
+    mx: cell max, fav: robust utilisation in the most favourable credible reading of what the model was not told
+    (_favourable_readings; insulation against timber read as solid timber included), why: that reading, cert: the
+    same under the demand known for certain, blk: that against the largest capacity the design code allows, nv: why
+    it cannot be measured or decided, or ""}.
+    Returns (outcome ratio, block-gross ratio, passed, outcome, note) for a member check. An element fails for certain
+    when it is grounded, has a structural material and a finite value above 1 + tol in its favourable reading (and as
+    drawn): the check FAILs and its block-gross ratio is the largest `blk` of those elements, reported as the lower end
+    of its measurement band (/ (1 + tol)). Failing as drawn but not in the favourable reading: not verified (the
+    failure depends on the reading). Within tol of 1: not verified. An element that cannot be measured or decided (no
+    structural material, no span found, treads of a stacked stair with no clear span, a support direction the drawing
+    does not settle) and would govern: not verified, unless another element fails for certain."""
     # an element with no load path fails the load path check; its supports here are partial, so it cannot govern
     gov = [it for it in items if it["mat"] and it["g"] and it["n"] >= MIN_GOVERN_CELLS and math.isfinite(it["u"])
            and not it["nv"]]
+
     def eff(it):
         return min(it["u"], it["fav"]) if math.isfinite(it["fav"]) else it["u"]
     ratio = max([eff(it) for it in gov] + [0.0])
-    rblock = max([it.get("blk", it["cert"]) for it in gov if math.isfinite(it.get("blk", it["cert"]))] + [0.0])
-    rafter = [it for it in gov if it["u"] > tol and eff(it) <= tol]
+    sure = [it for it in gov if eff(it) > tol]
+    rblock = max([it.get("blk", it["cert"]) for it in sure if math.isfinite(it.get("blk", it["cert"]))] + [0.0]) / tol
+    depend = [it for it in gov if it["u"] > tol and eff(it) <= tol]
     undet = [it for it in items if it["n"] >= MIN_GOVERN_CELLS and it["g"] and it["u"] > 1.0 and
              (not it["mat"] or not math.isfinite(it["u"]) or it["nv"])]
-    if ratio > tol:
+    if sure:
         return ratio, rblock, False, "", ""
     if ratio > 1.0:
-        return ratio, rblock, None, "NOT_VERIFIED", (f"not verified: worst robust {what} {ratio:.3f} is within the "
-                                                     f"{tol - 1:.0%} tolerance of 1.0 (span length to one raster step). ")
-    if rafter:
-        parts = [f"{it['id']} {it['u']:.2f} as drawn, {it['fav']:.2f} with the insulation against its timber as solid "
-                 f"timber" for it in rafter[:4]]
-        return ratio, rblock, None, "NOT_VERIFIED", ("not verified: the build-up may be rafters (or joists) with "
-                                                     "insulation between, which the layer list cannot say: "
-                                                     + "; ".join(parts) + ". ")
+        return ratio, None, None, "NOT_VERIFIED", (f"not verified: worst robust {what} {ratio:.3f} is within the "
+                                                   f"{tol - 1:.0%} tolerance of 1.0 (span length to one raster step). ")
+    if depend:
+        parts = [f"{it['id']} {it['u']:.2f} as drawn, {it['fav']:.2f} with {it.get('why') or 'the favourable reading'}"
+                 for it in depend[:4]]
+        return ratio, None, None, "NOT_VERIFIED", ("not verified: the failure depends on a reading of what the model "
+                                                   "was not told: " + "; ".join(parts) + ". ")
     if undet or extra_nv:
         parts = [f"{it['id']} ({it['nv'] or (_no_smat(it.get('raw')) if not it['mat'] else 'no span found between its supports')})"
                  for it in undet[:4]] + list(extra_nv)
-        return ratio, rblock, None, "NOT_VERIFIED", ("not verified: would govern but cannot be checked: "
-                                                     + "; ".join(parts) + ". ")
+        return ratio, None, None, "NOT_VERIFIED", ("not verified: would govern but cannot be checked: "
+                                                   + "; ".join(parts) + ". ")
     return ratio, rblock, True, "", ""
 
 
 def _check_spans(td: Takedown, sub, site, cfg) -> list:
     """Deflection, bending and shear of everything that spans. Each element's robust utilisation (exceeded over 10% of
     it or throughout a 1 m window) governs `passed` and `ratio`; the score is the share of the spanning area that
-    meets the limit."""
+    meets the limit (as drawn). Bending and shear fail only where the most favourable credible reading of what the
+    model was not told fails too (_favourable_readings); otherwise not verified."""
     M = td.model
     rows = _span_analysis(td, cfg)
     src = cfg["deflection"].get("source", "regulations A")
@@ -2885,7 +3711,14 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
 
     fav_rows = getattr(td, "_spans_fav", None) or {}
     cert_rows = getattr(td, "_spans_cert", None) or {}
+    reads = getattr(td, "_reads", None) or {}
+    rerr = getattr(td, "_reads_error", "") or ""
+    touched = getattr(td, "_touched", None) or set()   # framed into what touches it: already a reading
     stack = "tread of a stacked stair with no clear span measured: fill or bedding under it is not drawn"
+    groups = {}
+    for gg in _plate_groups(td, cfg, abut=True):
+        for k in gg:
+            groups[int(k)] = gg
 
     def uvec(r, key):
         if r is None:
@@ -2904,7 +3737,16 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
             u, jj, ii = u[mask], jj[mask], ii[mask]
         return _robust(u, jj, ii, M.step, win) if len(u) else 0.0
 
-    def stats(key, blk_key=None):
+    def read_vals(k, which, key):
+        """[(robust value, reading name, row)] of element k's favourable readings."""
+        out_ = []
+        for nm, rr in (reads.get(k) or {}).get(which, []):
+            uu = uvec(rr, key)
+            if uu is not None and len(uu) == int(rr["susp"].sum()):
+                out_.append((rob(rr, uu, None), nm, rr))
+        return out_
+
+    def stats(key, blk_key=None, touch=False, readings=True):
         items = []
         for r in rows:
             k = r["k"]
@@ -2922,15 +3764,37 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
                 rb = rob(r, u, mask)
                 rf = rob(r, uf, mask) if uf is not None and len(uf) == len(u) else rb
                 rc = rob(r, uc, mask) if uc is not None and len(uc) == len(u) else rf
+                why = INSUL_WHY if rf < rb - 1e-9 else ""
+                src_ = cert_rows.get(k) or fav_rows.get(k) or r
+                ub = uvec(src_, blk_key) if blk_key else None
+                blk = min(rc, rob(r, ub, mask)) if ub is not None and len(ub) == len(u) else rc
+                if mask is None and k in reads and readings:
+                    fv = read_vals(k, "full", key)
+                    if fv:
+                        best = min(fv, key=lambda t: t[0])
+                        if best[0] < rf - 1e-9:
+                            rf = best[0]
+                            ws = sorted((reads[k].get("why") or {}).get(best[1], set()))
+                            why = "; ".join(ws) if ws else f"the favourable reading ({best[1]})"
+                    cv = read_vals(k, "cert", key)
+                    if cv:
+                        rc = min([rc] + [t[0] for t in cv])
+                        blk = min(blk, rc)
+                        if blk_key:
+                            bv = read_vals(k, "cert", blk_key)
+                            if bv:
+                                blk = min([blk] + [t[0] for t in bv])
+                elif mask is None and rb > 1.0 and rerr and not nv and readings:
+                    nv = f"its favourable reading could not be computed ({rerr})"
                 mx = float(np.max(u if mask is None else u[mask]))
                 it_ = {"u": rb, "id": el.id, "mat": el.smat, "g": bool(g[k]), "n": n_, "mx": mx, "fav": rf,
-                       "cert": rc, "nv": nv, "raw": el.material}
-                if blk_key:
-                    # the same reading (certain demand, favourable build-up) against the largest capacity
-                    src_ = cert_rows.get(k) or fav_rows.get(k) or r
-                    ub = uvec(src_, blk_key)
-                    if ub is not None and len(ub) == len(u):
-                        it_["blk"] = min(rc, rob(r, ub, mask))
+                       "cert": rc, "blk": blk, "nv": nv, "raw": el.material, "why": why}
+                if (touch and not nv and mask is None and el.smat and bool(g[k])
+                        and min(rb, rf) > tol and k in reads and k not in touched):
+                    r0 = next((rr for nm, rr in reads[k]["full"] if nm == "as drawn"), None)
+                    reason = _touch_reason(td, k, r0 if r0 is not None else r, groups.get(k, ()))
+                    if reason:
+                        it_["nv"] = reason
                 items.append(it_)
         items.sort(key=lambda t: -t["u"] if math.isfinite(t["u"]) else -1e18)
         return items
@@ -2943,13 +3807,13 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
             if math.isfinite(it["mx"]) and it["mx"] > u + 0.05:
                 t_ += f", cell max {it['mx']:.2f}"
             if math.isfinite(it["fav"]) and it["fav"] < u - 0.005:
-                t_ += f", {it['fav']:.2f} with the insulation against its timber read as solid timber"
+                t_ += f", {it['fav']:.2f} with {it.get('why') or 'the favourable reading'}"
             if math.isfinite(it["cert"]) and it["cert"] < min(u, it["fav"]) - 0.005:
                 t_ += f", {it['cert']:.2f} under the demand known for certain"
             if "blk" in it and math.isfinite(it["blk"]) and it["blk"] < min(u, it["fav"], it["cert"]) - 0.005:
                 t_ += f", {it['blk']:.2f} against the largest resistance the code allows for the section"
             if it["nv"]:
-                t_ += f" [{it['nv']}]"
+                t_ += f" [not verified: {it['nv']}]"
             if it["n"] < MIN_GOVERN_CELLS:
                 t_ += " [sliver: cannot govern]"
             if not it["g"]:
@@ -2957,19 +3821,31 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
             out_.append(t_)
         return "; ".join(out_)
 
-    certain_txt = ("; under the demand the grader knows for certain (self-weight, area loads, what rests on it; not "
-                   "what reaches it through side connections or treads resting on treads) and with insulation against "
-                   "timber read as solid timber {:.2f} (the ratio for gross failure)")
+    def rtxt(rb):
+        return "not used (no element fails for certain)" if rb is None else f"{rb:.2f}"
+
+    band_txt = (f"; the gross-failure ratio is the lower end of its {tol - 1:.0%} measurement band (span length to one "
+                f"raster step)")
+    certain_txt = ("; in the most favourable credible reading of what the model was not told (supports within the "
+                   "build-up band, T-beams, plates spanning along the beams under them, abutting plates continuous, "
+                   "beam slices supported across, structural depth up to the mesh, side-by-side beams carrying "
+                   "themselves), under the demand the grader knows for certain (self-weight, area loads, what rests on "
+                   "it; not what reaches it through side connections or treads resting on treads) {} (the ratio for "
+                   "gross failure" + band_txt + ")")
 
     code_ = {"EC2": "EN 1992-1-1", "ACI318-19": "ACI 318-19", "ACI318-14": "ACI 318-14 / SNI 2847:2019"}[
         _concrete_code(cfg)]
-    shear_txt = certain_txt.replace(" {:.2f} (the ratio", (
+    bend_txt = certain_txt.replace(" {} (the ratio", (
+        " and against the largest resistance the design code allows for the section as drawn (its reinforcement and "
+        "grade are not drawn: concrete doubly reinforced with 4% steel, " + code_ + "; timber and steel at the highest "
+        "common structural grade) {} (the ratio"))
+    shear_txt = certain_txt.replace(" {} (the ratio", (
         " and, for concrete, against the largest resistance " + code_ + " allows for the section as drawn (its "
         "reinforcement is not drawn: shear links up to the strut-crushing limit where at least 0.2 m thick, 2% tension "
-        "steel without links where thinner, shear reinforcement at column heads) {:.2f} (the ratio"))
+        "steel without links where thinner, shear reinforcement at column heads) {} (the ratio"))
 
     # deflection (score)
-    it = stats("defl")
+    it = stats("defl", readings=False)       # the favourable readings are for strength (block-gross) only
     okA = sum(float(r["area"][r["ok"]].sum()) for r in rows)
     lims = "; ".join(f"{li.get('applies')} {li.get('load')} L/{li['ratio']}" for li in cfg["deflection"]["limits"])
     ratio, _rb, ok, oc, note = _span_outcome(names[0], it, tol, "deflection utilisation")
@@ -2980,13 +3856,18 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
     out.append(Check(names[0], GROUP, okA / tot, d, 2.0, value=ratio, source=src, passed=ok, severity="code",
                      outcome=oc, ratio=ratio))
     # bending (block-gross)
-    it = stats("mutil")
+    it = stats("mutil", "mutil_ub", touch=True)
+    td._bend_items = [{k_: (round(v, 3) if isinstance(v, float) and math.isfinite(v) else v) for k_, v in x.items()}
+                      for x in it[:40]]
     okM = sum(float(r["area"][r["mutil"] <= 1.0].sum()) for r in rows)
+    umax = max([x["u"] for x in it if x["mat"] and x["g"] and x["n"] >= MIN_GOVERN_CELLS and math.isfinite(x["u"])]
+               + [0.0])
     ratio, rblock, ok, oc, note = _span_outcome(names[1], it, tol, "bending utilisation")
-    d = (note + f"{method}. Worst robust utilisation {ratio:.2f}" + certain_txt.format(rblock) + ". Concrete: design moment (Wood-Armer) under "
+    d = (note + f"{method}. Worst robust utilisation as drawn {umax:.2f}; {ratio:.2f} in the most favourable credible "
+         f"reading" + bend_txt.format(rtxt(rblock)) + ". Concrete: design moment (Wood-Armer) under "
          f"{_combo_text(cfg)} against 0.15 fck b d2, fck {cfg['strength']['concrete_fck_MPa']} MPa; other materials "
          f"against allowable stress under service loads; beams by whole cross-sections (their own second moment). "
-         f"{okM / tot:.1%} of the spanning area within capacity. Worst: " + listing(it))
+         f"{okM / tot:.1%} of the spanning area within capacity as drawn. Worst: " + listing(it))
     emb = getattr(td, "_embedded", None) or []
     if emb:
         d += f". Beams inside a slab, roof or wall (part of it, not checked alone): {_fmt_ids(emb, 4)}"
@@ -3006,23 +3887,44 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
             for p in r.get("punch") or []:
                 pc_[p[1]] = max(pc_.get(p[1], 0.0), float(p[0]))
                 pcb_[p[1]] = max(pcb_.get(p[1], 0.0), float(p[5]))
+        # favourable readings of the punching: the reaction capped by the takedown (p[6]) and the readings' plates
+        pf_, pfb_, pfw_ = {}, {}, {}
+        for p in punch:
+            pf_[p[1]] = min(pf_.get(p[1], np.inf), float(p[0]) * float(p[6]))
+            pfb_[p[1]] = min(pfb_.get(p[1], np.inf), float(p[5]) * float(p[6]))
+            if p[6] < 1.0 - 1e-9:
+                pfw_[p[1]] = (f"its reaction capped at 1.25 x the load the takedown brings into it "
+                              f"({float(p[2]) * float(p[6]):.0f} kN)")
+        for rk in reads.values():
+            for which, store in (("full", pf_), ("cert", pfb_)):
+                for nm, rr in rk.get(which, []):
+                    for p in rr.get("punch") or []:
+                        if p[1] in pf_:
+                            v = float(p[0] if which == "full" else p[5]) * float(p[6] if len(p) > 6 else 1.0)
+                            if v < store[p[1]] - 1e-9:
+                                store[p[1]] = v
+                                if which == "full":
+                                    pfw_[p[1]] = f"in the reading {nm}"
         pitems = [{"u": float(p[0]), "id": p[1], "mat": "concrete", "g": True, "n": MIN_GOVERN_CELLS,
-                   "mx": float(p[0]), "fav": float(p[0]), "cert": min(float(p[0]), pc_.get(p[1], float(p[0]))),
-                   "blk": min(float(p[5]), pcb_.get(p[1], float(p[5]))), "nv": ""} for p in punch]
+                   "mx": float(p[0]), "fav": min(float(p[0]), pf_.get(p[1], float(p[0]))),
+                   "cert": min(float(p[0]), pc_.get(p[1], float(p[0]))),
+                   "blk": min(float(p[5]), pcb_.get(p[1], float(p[5])), pfb_.get(p[1], float(p[5]))), "nv": "",
+                   "why": pfw_.get(p[1], "")} for p in punch]
         allit = sorted(it + pitems, key=lambda t: -t["u"] if math.isfinite(t["u"]) else -1e18)
         ratio, rblock, ok, oc, note = _span_outcome(names[2], allit, tol, "shear utilisation")
         oneway = max([x["u"] for x in it if x["mat"] and x["n"] >= MIN_GOVERN_CELLS and math.isfinite(x["u"])]
                      + [0.0])
         pmax = max([p[0] for p in punch] or [0.0])
         score = (okV / pa) * ((npass + 1) / (len(punch) + 1)) if pa > 0 else 1.0
-        d = (note + f"Worst robust utilisation {ratio:.2f}" + shear_txt.format(rblock) + ". "
+        d = (note + f"Worst robust utilisation {ratio:.2f}" + shear_txt.format(rtxt(rblock)) + ". "
              f"One-way shear of slabs without shear reinforcement (EN 1992-1-1 6.2.2, rho 0.5%) under "
              f"{_combo_text(cfg)}: {okV / max(pa, 1e-9):.1%} of the plate area within capacity, worst robust "
              + listing(it, 3)
              + (f". Punching at {len(punch)} column heads (EN 1992-1-1 6.4, control perimeter at 2d): "
                 f"{npass} pass; worst " + "; ".join(f"{c}: V {V:.0f} kN, v {v:.2f} MPa vs {vr:.2f}, {ub:.2f} of the "
-                                                     f"largest resistance with shear reinforcement" for _, c, V, v, vr, ub
-                                                     in punch[:3]) if punch else ". No column heads under slabs."))
+                                                     f"largest resistance with shear reinforcement"
+                                                     for _, c, V, v, vr, ub, *_ in punch[:3])
+                if punch else ". No column heads under slabs."))
         # punching beyond what shear reinforcement can reach (k_max 1.5) or one-way shear failure needs a thicker
         # slab, a drop panel or a beam; punching between 1 and k_max needs shear reinforcement the drawings show
         sev = "life-safety" if (oneway > tol or pmax > kmax) else "code"
@@ -3187,6 +4089,7 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
         storey = max(v for v in ftf if v > 0)
     n_cw = 0
     slender = []
+    info = {}
     Nc_all = _certain_loads(td)["carried"]
     for k in range(M.n):
         el = M.els[k]
@@ -3214,7 +4117,9 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
         sigma = N / A / 1000.0  # MPa
         mat = el.smat
         allow = float(cc["allow_MPa"].get(mat or "masonry", 1.5))
+        allow_up = max(allow, float((cc.get("allow_upper_MPa") or {}).get(mat or "masonry", allow)))
         u = sigma / allow
+        u_up = sigma / allow_up
         zm = (lo + hi) / 2
         cm = ce[(z0e <= zm) & (z1e >= zm)]
         if el.type == "column" and len(cm) >= 1:
@@ -3225,6 +4130,7 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
             I = lam * len(cm) * M.cell_area * scale
             Ncr = math.pi ** 2 * _E_kPa(mat, cfg) * I / max(min(h, 2 * storey), 0.1) ** 2
             u = max(u, float(cc["buckling_fs"]) * N / Ncr)
+            u_up = max(u_up, N / Ncr)
         if mat is None:
             if u > 1.0:
                 undet.append((u, el.id))
@@ -3234,6 +4140,8 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
         good += s * N
         # both crushing and buckling are linear in the axial load: the same utilisation under the certain demand
         rows.append((u, el.id, sigma, mat, u * min(1.0, max(0.0, float(Nc_all[k])) / N)))
+        info[el.id] = {"k": k, "N": N, "A": A, "u": u, "u_up": u_up, "allow": allow, "lo": lo, "hi": hi,
+                       "cert": min(1.0, max(0.0, float(Nc_all[k])) / N)}
         if el.type == "wall":
             slender.append((k, N, h))
     sl = _check_wall_slenderness(td, cfg, slender, storey)
@@ -3246,18 +4154,31 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
         return [c, sl]
     rows.sort(reverse=True)
     ratio = rows[0][0]
-    rblock = max(r[4] for r in rows)
-    d = (f"Worst utilisation {ratio:.2f} (pass at 1.0); under the demand the grader knows for certain (not what "
-         f"reaches them through side connections or treads resting on treads) {rblock:.2f} (the ratio for gross "
-         f"failure). {good / tot:.1%} of the load in columns and walls is within "
+    fav = _compression_favourable(td, info, {i for u, i, *_ in rows if u > tol})
+    sure = [i for u, i, *_ in rows if u > tol and fav[i][0] > tol]
+    rblock = max([fav[i][1] for i in sure] + [0.0]) / tol
+    d = (f"Worst utilisation {ratio:.2f} (pass at 1.0)"
+         + (f"; for gross failure {rblock:.2f}: under the demand the grader knows for certain (not what reaches them "
+            f"through side connections or treads resting on treads), in the most favourable credible reading of how "
+            f"the load shares (each member above spreading its load evenly over its length; pieces of one pier at "
+            f"the same level together), against the largest allowable stress the design codes give for the "
+            f"material (its grade is not drawn) and the Euler load itself, as the lower end of its {tol - 1:.0%} "
+            f"measurement band" if sure else "")
+         + f". {good / tot:.1%} of the load in columns and walls is within "
          f"crushing (allowable stress per material) and Euler buckling (FS {cc['buckling_fs']:g}) limits. Highest: "
          + "; ".join(f"{i} ({m}) {s:.2f} MPa, utilisation {u:.2f}" + (f" ({uc:.2f} certain)" if uc < u - 0.005 else "")
+                     + (f", {fav[i][0]:.2f} {fav[i][2]}" if i in fav and fav[i][0] < u - 0.005 else "")
                      for u, i, s, m, uc in rows[:4]))
     if undet:
         d += f". Without a structural material (not checked): {_fmt_ids([i for _, i in undet], 4)}"
-    if ratio > tol:
+    if sure:
         c = Check(name, GROUP, good / tot, d, 1.0, value=ratio, source="regulations A", passed=False,
                   severity="life-safety", ratio=rblock)
+    elif ratio > tol:
+        why = [f"{i} {u:.2f} as drawn, {fav[i][0]:.2f} {fav[i][2]}" for u, i, *_ in rows if u > tol][:4]
+        c = Check(name, GROUP, good / tot, "not verified: the failure depends on a reading of what the model was "
+                  "not told: " + "; ".join(why) + ". " + d, 1.0, value=ratio, source="regulations A", passed=None,
+                  outcome="NOT_VERIFIED")
     elif ratio > 1.0:
         c = Check(name, GROUP, good / tot, f"not verified: worst utilisation {ratio:.3f} is within the "
                   f"{tol - 1:.0%} tolerance of 1.0. " + d, 1.0, value=ratio, source="regulations A", passed=None,
@@ -3270,6 +4191,80 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
         c = Check(name, GROUP, good / tot, d, 1.0, value=ratio, source="regulations A", passed=True,
                   severity="life-safety", ratio=ratio)
     return [c, sl]
+
+
+def _compression_favourable(td: Takedown, info: dict, failing: set) -> dict:
+    """{id: (favourable utilisation, block utilisation, text)} for the columns and walls failing as drawn. How the
+    load shares between supports is not drawn (the takedown routes each cell to its nearest support cell, so a load
+    arriving near one end of a lintel goes wholly to the pier there). Two readings: each member resting on it spreads
+    the load it sends down evenly over its own cells (its supports then share it by the cells nearest to each), and
+    pieces of one pier (walls of the same material touching at the same level, bottoms and tops within 0.1 m) take
+    their load together. The favourable value is the smallest; the block value is that under the certain demand
+    against the largest allowable stress (and the Euler load itself)."""
+    from scipy.spatial import cKDTree
+
+    M, S = td.model, td.supports
+    edges = getattr(td, "_edges", None) or [dict() for _ in range(M.n)]
+    out = {}
+    for i in failing:
+        f = info[i]
+        out[i] = (f["u"], f["u_up"] * f["cert"], "as drawn")
+    if not failing:
+        return out
+    kf = {info[i]["k"]: i for i in failing}
+    # even spread over each member above
+    share = {k: float(np.asarray(td.applied[k]).sum()) for k in kf}
+    loaders = {}
+    for j in range(M.n):
+        for t in edges[j]:
+            if t in kf:
+                loaders.setdefault(j, set()).add(t)
+    for j, ts in loaders.items():
+        sc, st = S.cell[j], S.target[j]
+        if not len(sc) or not len(M.cells[j]):
+            continue
+        T = float(sum(v for t, v in edges[j].items()))
+        sx, sy = M.xy(sc)
+        cx, cy = M.xy(M.cells[j])
+        _, nn = cKDTree(np.column_stack([sx, sy])).query(np.column_stack([cx, cy]))
+        tg = st[nn]
+        for t in ts:
+            share[t] += T * float(np.mean(tg == t))
+    for k, i in kf.items():
+        f = info[i]
+        r = min(1.0, share[k] / max(f["N"], 1e-9))
+        if f["u"] * r < out[i][0] - 1e-9:
+            out[i] = (f["u"] * r, min(out[i][1], f["u_up"] * f["cert"] * r),
+                      "with each member above spreading its load evenly")
+    # pieces of one pier
+    walls = {i: f for i, f in info.items() if M.types[f["k"]] == "wall"}
+    for i in failing:
+        f = info[i]
+        if i not in walls:
+            continue
+        k = f["k"]
+        grp, todo = {i}, [i]
+        while todo:
+            a = todo.pop()
+            ka = info[a]["k"]
+            ring = np.unique((M.cells[ka][:, None] + np.array([-M.nx - 1, -M.nx, -M.nx + 1, -1, 1, M.nx - 1, M.nx,
+                                                              M.nx + 1])[None, :]).ravel())
+            for b, fb in walls.items():
+                if b in grp or M.els[fb["k"]].smat != M.els[k].smat:
+                    continue
+                if abs(fb["lo"] - f["lo"]) > 0.1 or abs(fb["hi"] - f["hi"]) > 0.1:
+                    continue
+                if np.isin(M.cells[fb["k"]], ring).any():
+                    grp.add(b)
+                    todo.append(b)
+        if len(grp) < 2:
+            continue
+        Ng, Ag = sum(info[b]["N"] for b in grp), sum(info[b]["A"] for b in grp)
+        r = (Ng / Ag) / (f["N"] / f["A"])
+        if r < 1.0 and f["u"] * r < out[i][0] - 1e-9:
+            out[i] = (f["u"] * r, min(out[i][1], f["u_up"] * f["cert"] * r),
+                      "with " + ", ".join(sorted(grp - {i})[:3]) + " as pieces of one pier")
+    return out
 
 
 def _check_wall_slenderness(td: Takedown, cfg, walls, storey) -> Check:
@@ -3307,6 +4302,69 @@ def _check_wall_slenderness(td: Takedown, cfg, walls, storey) -> Check:
 
 
 # ---------------------------------------------------------------- 4 foundations
+def _bearing_favourable(td: Takedown, site, cfg, failing: dict, cert: dict):
+    """For the footings failing as drawn ({id: foundation row}): (fav {id: (ratio, certain ratio, text)}, nv {id: why
+    not measured or decided}, notes). The favourable reading is the band takedown (_fav_takedown: supports within the
+    build-up band, a column on its own footing up to `pad_gap_m` under it), the ratio the smaller of the two. Not
+    decided: a footing drawn as an open mesh (its contact is the raster's trace of a sheet, not an area), or one
+    touching a floor or paving that bears on the ground itself (cast together, the slab may share the load; the share
+    is not drawn)."""
+    M, S = td.model, td.supports
+    fav = {i: (f["ratio"], cert.get(i, f["ratio"]), "as drawn") for i, f in failing.items()}
+    nv, notes = {}, []
+    if not failing:
+        return fav, nv, notes
+    try:
+        tdb = _fav_takedown(td, cfg)
+        if not getattr(tdb, "_found_done", False):
+            _foundations(tdb, site, cfg)
+            tdb._found_done = True
+        Fb = tdb.foundations
+        gb = _certain_loads(tdb)["ground"]
+    except Exception as exc:
+        Fb, gb = {}, None
+        notes.append(f"favourable reading failed ({type(exc).__name__})")
+    tol_c = float(M.cfg["contact_tol_m"])
+    rr = max(1, int(math.ceil(float(M.cfg["side_tol_m"]) / M.step - 1e-9))) + 1
+    disk = np.argwhere(_disk(rr)) - rr
+    offs = disk[:, 0] * M.nx + disk[:, 1]
+    ground_slab = {j for j in range(M.n) if M.types[j] in ("slab", "site") and len(S.ground_mask[j])
+                   and bool(np.any(S.ground_mask[j]))}
+    for i, f in failing.items():
+        k = f["k"]
+        fb = Fb.get(i)
+        if Fb and (fb is None or fb.get("load_kN", 0.0) <= 1e-6):
+            fav[i] = (0.0, 0.0, "bearing on another element within the build-up band or on its own footing under it")
+        elif fb is not None and fb.get("ratio") is not None:
+            cb = fb["ratio"]
+            if gb is not None:
+                cb *= min(1.0, max(0.0, float(gb[k])) / max(fb["load_kN"], 1e-9))
+            if fb["ratio"] < fav[i][0] - 1e-9:
+                fav[i] = (fb["ratio"], min(fav[i][1], cb), "with supports within the build-up band or on its own "
+                          "footing under it")
+            else:
+                fav[i] = (fav[i][0], min(fav[i][1], cb), fav[i][2])
+        if not M.els[k].solid:
+            nv[i] = "drawn as an open mesh: its contact is the raster's trace of a sheet, not a measured area"
+            continue
+        c = M.cells[k]
+        if not len(c) or not ground_slab:
+            continue
+        q = (c[:, None] + offs[None, :]).ravel()
+        qz0, qz1 = np.repeat(M.cz0[k], len(offs)), np.repeat(M.cz1[k], len(offs))
+        qq, kk = M.pairs(q)
+        B = M.IE[kk]
+        hit = (np.isin(B, list(ground_slab)) & (B != k) & (M.Z0[kk] <= qz1[qq] + tol_c)
+               & (M.Z1[kk] >= qz0[qq] - tol_c))
+        if hit.any():
+            j = int(B[hit][0])
+            nv[i] = (f"touches {M.ids[j]}, a floor bearing on the ground: cast together, the slab may share its load "
+                     f"(the share is not drawn)")
+    for i, w in nv.items():
+        notes.append(f"{i} not decided: {w}")
+    return fav, nv, notes
+
+
 def _check_bearing(td: Takedown, sub, site, cfg) -> Check:
     """Each footing's load over its contact area against the allowable pressure of what it bears on (capacity-
     weighted over its 0.25 m blocks). A footing in a surface layer with no allowable pressure (topsoil, fill) is
@@ -3340,6 +4398,8 @@ def _check_bearing(td: Takedown, sub, site, cfg) -> Check:
     rows = sorted(known.items(), key=lambda kv: -kv[1]["ratio"])
     gc = _certain_loads(td)["ground"]
     cert = {i: f["ratio"] * min(1.0, max(0.0, float(gc[f["k"]])) / max(f["load_kN"], 1e-9)) for i, f in known.items()}
+    # the most favourable credible reading of what the model was not told, for the footings failing as drawn
+    fav, fnv, fnote = _bearing_favourable(td, site, cfg, {i: f for i, f in known.items() if f["ratio"] > tol}, cert)
     show = [i for i, _ in rows[:5]]
     if cert and max(cert, key=cert.get) not in show:
         show = show[:4] + [max(cert, key=cert.get)]
@@ -3350,11 +4410,17 @@ def _check_bearing(td: Takedown, sub, site, cfg) -> Check:
                      f"spread) on {f['layer']}, ratio {f['ratio']:.2f}"
                      + (f" ({cert[i]:.2f} under the load known for certain)" if cert[i] < f["ratio"] - 0.005 else ""))
     ratio = rows[0][1]["ratio"] if rows else 0.0
-    rblock = max(cert.values()) if cert else 0.0
-    d = (f"worst footing mean pressure / allowable {ratio:.2f}; under the load known for certain (not what reaches it "
-         f"through side connections or treads resting on treads) {rblock:.2f} (the ratio for gross failure); "
-         f"load-weighted {sc:.1%} of {tot:.0f} kN on footings "
+    sure = [i for i, f in known.items() if f["ratio"] > tol and fav[i][0] > tol and i not in fnv]
+    rblock = max([fav[i][1] for i in sure] + [0.0]) / tol
+    d = (f"worst footing mean pressure / allowable {ratio:.2f}; "
+         + (f"for gross failure {rblock:.2f}: under the load known for certain (not what reaches it through side "
+            f"connections or treads resting on treads), in the most favourable credible reading (supports within the "
+            f"build-up band, a column on its own footing up to {float(td.model.cfg.get('pad_gap_m', 0.5)):g} m under "
+            f"it), as the lower end of its {tol - 1:.0%} measurement band; " if sure else "")
+         + f"load-weighted {sc:.1%} of {tot:.0f} kN on footings "
          f"within the allowable (linear to 0 at {zero_at:g}x). " + "; ".join(parts))
+    if fnote:
+        d += ". " + "; ".join(fnote[:4])
     if tiny:
         d += (". Contact a raster artifact (under " + str(min_cells) + " cells or smaller than the post's section; not "
               "measured): " + ", ".join(f"{i} ({F[i]['base_area_m2']:.3f} m2"
@@ -3368,8 +4434,14 @@ def _check_bearing(td: Takedown, sub, site, cfg) -> Check:
         d += f". No allowable pressure given where these bear (not checked): {_fmt_ids(unknown, 4)}"
     if skipped:
         d += f". Not footings (floors, paving, stairs, fittings carrying themselves): {_fmt_ids(skipped, 4)}"
-    if ratio > tol:
+    if sure:
         return Check(name, GROUP, sc, d, 2.0, value=ratio, source="site", passed=False, ratio=rblock)
+    if ratio > tol:
+        why = [f"{i} {known[i]['ratio']:.2f} as drawn, " + (fnv[i] if i in fnv else f"{fav[i][0]:.2f} {fav[i][2]}")
+               for i, _ in rows if known[i]["ratio"] > tol][:4]
+        return Check(name, GROUP, sc, "not verified: the failure depends on a reading of what the model was not "
+                     "told: " + "; ".join(why) + ". " + d, 2.0, value=ratio, source="site", passed=None,
+                     outcome="NOT_VERIFIED")
     if ratio > 1.0:
         return Check(name, GROUP, sc, f"not verified: worst ratio {ratio:.3f} is within {tol - 1:.0%} of 1.0. " + d,
                      2.0, value=ratio, source="site", passed=None, outcome="NOT_VERIFIED", ratio=ratio)
@@ -3564,7 +4636,7 @@ def _check_flood(td: Takedown, sub, site, cfg) -> list:
     M = td.model
     ftol = float(cfg.get("floor_tol_m", 0.02))
     rows, tot, acc = [], 0.0, 0.0
-    fail, band, unmeasured = [], [], []
+    fail, band, unmeasured, buildup = [], [], [], []
     src = "regulations B"
     if mode == "stream":
         fb = float(fl["freeboard_m"])
@@ -3626,9 +4698,15 @@ def _check_flood(td: Takedown, sub, site, cfg) -> list:
         note = r["note"] or ("no floor drawn under it: only " + ", ".join(
             f"{M.ids[c[3]]} ({M.types[c[3]]}) top at {c[1]:+.2f}" for c in nodraw[:2]))
         rows.append((margin, sp.id, zf, req, who if measured else note))
+        elev = sub.elevation(sp.level)
         if not measured:
             if margin < 0:
                 unmeasured.append((sp.id, note))
+        elif (margin < -ftol and math.isfinite(elev) and elev - req >= -ftol
+              and elev - zf <= float(cfg.get("build_up_m", 0.15)) + 1e-6):
+            # the declared level meets the requirement and the drawn slab top lies within the floor build-up band
+            # below it: screed and finishes the model may leave out close the gap, so the failure is not certain
+            buildup.append((sp.id, zf, elev))
         elif margin < -ftol:
             fail.append(sp.id)
         elif margin < 0:
@@ -3648,8 +4726,13 @@ def _check_flood(td: Takedown, sub, site, cfg) -> list:
         d += f"; paving open to the sky (not enclosed): {_fmt_ids(open_sky, 4)}"
     if fail:
         return [Check(name, GROUP, acc / tot, d, 2.0, value=acc / tot, source=src, passed=False)]
-    if band or unmeasured:
+    if band or unmeasured or buildup:
         why = []
+        if buildup:
+            bu = float(cfg.get("build_up_m", 0.15))
+            why.append("; ".join(f"{i} slab top {z:+.2f} is below the required level but its declared level {e:+.2f} "
+                                 f"meets it and lies within the {bu:g} m floor build-up band above the slab"
+                                 for i, z, e in buildup[:4]))
         if band:
             why.append(f"{_fmt_ids(band, 4)} within {ftol:g} m of the required level")
         if unmeasured:
@@ -3677,24 +4760,39 @@ def _check_floodway(td: Takedown, sub, site, cfg) -> Check:
     fz = np.full(len(M.IC), -np.inf)
     for poly, z in zones:
         fz = np.where(shapely.contains_xy(poly, x, y), np.maximum(fz, z), fz)
-    below = (M.Z0 < fz) & np.isfinite(fz) & ~np.isin(M.types[M.IE], ["glazing", "door"])
-    pier = below & np.isin(M.types[M.IE], list(allowed))
-    other = below & ~pier
-    a_pier = len(np.unique(M.IC[pier])) * M.cell_area
-    a_other = len(np.unique(M.IC[other])) * M.cell_area
-    # areas under `min_area_m2` (20 raster cells) are tessellation and raster slivers, not construction
+    # what stands in the flood path: material below the flood level that rises above the terrain there (an
+    # excavation below the ground, a pool or a rock-cut stair, holds no flood water back). Above the terrain by more
+    # than `ground_tol_m` as drawn; for certain also by more than the terrain grid's relief there (the contract does
+    # not say how the grid is interpolated between its nodes)
+    gz = np.nan_to_num(M.ground_top(x, y), nan=-np.inf)
+    tg = float(cfg.get("ground_tol_m", 0.10))
+    rel = _terrain_relief_at(M, x, y)
+    base = (M.Z0 < fz) & np.isfinite(fz) & ~np.isin(M.types[M.IE], ["glazing", "door"]) & (np.maximum(M.Z0, gz) < fz)
     amin = float(fw.get("min_area_m2", 0.05))
-    by_el = {}
-    for k in np.unique(M.IE[other]):
-        by_el[M.ids[int(k)]] = len(np.unique(M.IC[other & (M.IE == k)])) * M.cell_area
-    who = sorted(by_el, key=lambda i: -by_el[i])
-    a_eff = a_other if a_other >= amin else 0.0
     mx = float(fw.get("max_pier_area_m2", 10.0))
+
+    def measure(below):
+        pier = below & np.isin(M.types[M.IE], list(allowed))
+        other = below & ~pier
+        a_pier = len(np.unique(M.IC[pier])) * M.cell_area
+        a_other = len(np.unique(M.IC[other])) * M.cell_area
+        by_el = {}
+        for k in np.unique(M.IE[other]):
+            by_el[M.ids[int(k)]] = len(np.unique(M.IC[other & (M.IE == k)])) * M.cell_area
+        # areas under `min_area_m2` (20 raster cells) are tessellation and raster slivers, not construction
+        a_eff = a_other if a_other >= amin else 0.0
+        return a_pier, a_other, a_eff, by_el, a_pier <= mx and a_eff <= 0.0
+    a_pier, a_other, a_eff, by_el, ok = measure(base & (M.Z1 > gz + tg))
+    _, a_oth2, _, _, ok2 = measure(base & (M.Z1 > gz + tg + rel))
+    who = sorted(by_el, key=lambda i: -by_el[i])
     s = ramp_score(a_pier, mx, 2 * mx) * ramp_score(a_eff, 0.0, float(fw.get("other_zero_at_m2", 4.0)))
-    d = (f"below the 100-year flood in the flood path: piers/columns {a_pier:.2f} m2 (at most {mx:g}), "
-         f"other construction {a_other:.2f} m2 (ignored under {amin:g} m2)"
+    d = (f"below the 100-year flood in the flood path and standing above the terrain: piers/columns {a_pier:.2f} m2 "
+         f"(at most {mx:g}), other construction {a_other:.2f} m2 (ignored under {amin:g} m2)"
          + (": " + ", ".join(f"{i} {by_el[i]:.2f} m2" for i in who[:6]) if who else ""))
-    ok = a_pier <= mx and a_eff <= 0.0
+    if not ok and ok2:
+        return Check(name, GROUP, s, "not verified: what stands in the flood path rises above the terrain by less "
+                     f"than the terrain grid's relief there ({a_oth2:.2f} m2 of other construction beyond it). " + d,
+                     1.0, value=a_pier, source="regulations B", passed=None, outcome="NOT_VERIFIED")
     return Check(name, GROUP, s, d, 1.0, value=a_pier, source="regulations B", passed=ok)
 
 
