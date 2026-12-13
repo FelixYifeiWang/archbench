@@ -16,7 +16,8 @@ Two results per design, in the manner of Agents' Last Exam:
 - **Score, 0 to 100**: a weighted checklist. Life-safety 40, code 20, the client's brief 30, drawings 10.
   Life-safety and code checks count as passed or failed; brief and drawing checks keep partial credit.
   Checks the grader could not settle (inconclusive) are left out.
-  - A design whose own claims (areas, loads) disagree with what is measured is capped at 50.
+  - A design whose own claims (areas, footprint, height, weight, build-ups) disagree with what is measured,
+    under every reading the delivery contract allows, is capped at 50. Claims it cannot measure are left out.
   - A design missing its model or plans scores 0.
 - **Style**: two LLM judges from two providers rate renders and plans against the brief. Their rating is
   shown and not scored; it is the only judged step.
