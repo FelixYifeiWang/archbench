@@ -420,7 +420,7 @@ def _reach(sub, site):
 
 @pytest.mark.parametrize("eid,etype,meta,opens", [
     ("GZ1", "glazing", {"openable": 1.0}, True),          # a glazed door: openable from the floor
-    ("GZ1", "glazing", {}, False),                        # fixed glass blocks
+    ("GZ1", "glazing", {"openable": 0.0}, False),         # fixed glass blocks (no openable given: see M3 below)
     ("Garden_gate_1", "site", {}, True),                  # a thin site element named gate swings open
     ("Garden_panel_1", "site", {}, False),
 ])
@@ -431,9 +431,10 @@ def test_reach_doors_and_gates_open(tmp_path, site, eid, etype, meta, opens):
     assert (r.passed is True) == opens and (r.passed is False) == (not opens), r.detail
 
 
-@pytest.mark.parametrize("dz,outcome", [(0.25, "NOT_VERIFIED"), (0.45, "FAIL")])
+@pytest.mark.parametrize("dz,outcome", [(0.25, "NOT_VERIFIED"), (0.55, "FAIL")])
 def test_reach_step_a_little_over_max_step_is_not_verified(tmp_path, site, dz, outcome):
-    """A step up to max_step + lenient_step (0.22 + 0.05 m) is climbed by the lenient body: not verified."""
+    """A step up to max_step + lenient_step (0.22 + 0.05 m) is climbed by the lenient body: not verified. A step
+    over RELAX_STEP (0.45 m) is a wall to the relaxed re-run too: a FAIL."""
     h = two_rooms()
     h.add("SL2", "slab", box(5.1, 0.2, 0.15, 9.8, 4.8, 0.15 + dz))
     r = _reach(h.load(tmp_path, site), site)
@@ -548,3 +549,163 @@ def test_ramp_split_into_many_faces_is_measured(tmp_path, site):
     c = checks(h.load(tmp_path, site), site)
     assert "check raised" not in c["Ramps"].detail, c["Ramps"].detail
     assert "RP1: slope 1:12.5" in c["Ramps"].detail, c["Ramps"].detail
+
+
+def test_guard_ray_from_a_face_behind_it_still_meets_the_guard():
+    """6MrRcUP: a guard ray starting on the face of a solid behind it (a stair stringer; the origin is rounded onto
+    that face in float32) gets that face as its only hit, a hair behind the origin. The solid balustrade 0.11 m in
+    front still blocks it: the ray is not read as an opening."""
+    import trimesh
+    from types import SimpleNamespace
+
+    parts = [box(39.75, 55.4, 0.6, 39.89, 60.0, 3.9),    # the stringer, behind the origin
+             box(39.60, 54.9, 1.24, 39.64, 56.12, 2.17),  # the balustrade in front of it
+             box(0, 0, -1, 1, 1, 0)]                      # the scene's extent sets the rounding (as in 6MrRcUP)
+    scene = SimpleNamespace(mesh=trimesh.util.concatenate(parts),
+                            owner=np.concatenate([np.full(len(p.faces), k) for k, p in enumerate(parts)]))
+    O = np.array([[39.74999962, 56.016, 1.25], [39.74999962, 56.05, 1.50]])
+    D = np.array([[-1.0, 0.0, 0.0]] * 2)
+    assert np.allclose(walk._guard_dist(scene, O, D, 1.0), 0.11, atol=0.002)
+
+
+def test_guard_ceiling_over_the_edge_is_no_guard_top(tmp_path, site):
+    """aiNcBbL: a stair running up under a floor slab. The soffit 1.30 m over the edge is not the top of a guard:
+    the open side fails for its height, not as an opening in a guard that is tall enough."""
+    spec = {"walk": dict(SPEC["walk"], guards=dict(SPEC["walk"]["guards"], split_gaps=True))}
+    sub = _deck(1.5, ("CEIL", "slab", box(0, 0, 2.80, 4, 4, 3.0))).load(tmp_path, site)
+    c = checks(sub, site, spec)
+    g = c["Guards at drops"]
+    assert g.passed is False and "too low or open" in g.detail, g.detail
+    gap = c.get("Guard openings (gaps)")
+    assert gap is None or gap.passed is not False, gap.detail
+
+
+# ---- Reach / Egress: the relaxed re-run before a FAIL (M1-M9 of the reach verification), each a regression test
+def _nv_why(r, sid):
+    """The reason a space is not verified in a Reach detail ("" if it is not listed so)."""
+    i = r.detail.find("not verified:")
+    j = r.detail.find(sid + " ", i) if i >= 0 else -1
+    if j < 0:
+        return ""
+    e = r.detail.find("); ", j)
+    return r.detail[j:] if e < 0 else r.detail[j:e + 1]
+
+
+def test_reach_site_paving_flush_with_the_terrain_is_floor(tmp_path, site):
+    """M1 (6pWwMbB): a site element flush with the terrain. A ray may meet the terrain and miss the element's
+    coplanar top; the next hit is then a face of the element that is no floor (there its underside), which must not
+    drop the terrain node as covered. Drawn here deterministically: a buried wedge whose steep top lies 0.01-0.31 m
+    under the ground. The ground over it stays floor."""
+    import trimesh
+
+    h = two_rooms()
+    pts = [(x, y, z) for x in (-6.0, -1.0) for y, z in ((-9.0, -0.01), (-8.75, -0.31), (-9.0, -0.31))]
+    h.add("SI1", "site", trimesh.convex.convex_hull(np.array(pts)))
+    nav = walk.build_navgraph(h.load(tmp_path, site), site, SPEC)
+    m = (np.abs(nav.z) < 0.01) & nav.nav & (nav.x > -6.5) & (nav.x < -0.5) & (nav.y > 10.5) & (nav.y < 11.6)
+    gx, gy = np.meshgrid(np.arange(-5.7, -1.2, 0.23), np.array([11.05, 11.15]))
+    d = np.hypot(nav.x[m][None, :] - gx.ravel()[:, None], nav.y[m][None, :] - gy.ravel()[:, None]).min(axis=1)
+    assert (d < 0.5 * nav.h).all(), list(zip(gx.ravel()[d >= 0.5 * nav.h], gy.ravel()[d >= 0.5 * nav.h]))[:5]
+
+
+def test_reach_stair_into_an_uncut_slab_is_not_verified(tmp_path, site):
+    """M2: the upper slab drawn over the stair with no stairwell: the stair runs into its underside. The relaxed
+    re-run cuts a box over each tread; the upper floor is reached only so: not verified, never failed."""
+    h = two_levels()
+    z1 = 0.15 + 17 * 0.175
+    h.add("SL1", "slab", box(0, 0, z1 - 0.2, 12, 6, z1))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "SL1 over ST1 were cut (a stairwell)" in _nv_why(r, "S02"), r.detail
+
+
+def test_reach_landing_typed_other_is_not_verified(tmp_path, site):
+    """M2: S02 0.6 m over S01, joined by a landing typed "other" through the doorway, 0.3 m over S01: taken as a
+    floor in the relaxed re-run, so S02 is not verified rather than failed."""
+    h = two_rooms()
+    h.add("SL2", "slab", box(5.1, 0.2, 0.15, 9.8, 4.8, 0.75))
+    h.add("PL1", "other", box(4.0, 2.0, 0.15, 5.1, 2.9, 0.45))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "PL1 typed other were a floor" in _nv_why(r, "S02"), r.detail
+
+
+def test_reach_through_door_like_glazing_with_no_openable_is_not_verified(tmp_path, site):
+    """M3: glazing filling a doorway from the floor to 2.3 m, its openable not given: it may be a glazed door. A
+    room reached only through it is not verified; with openable 0 it stays fixed glass (the FAIL above)."""
+    h = two_rooms()
+    h.add("GZ1", "glazing", box(4.95, 2.0, 0.15, 5.05, 2.9, 2.3))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "door-like glazing GZ1 opened" in _nv_why(r, "S02"), r.detail
+
+
+def test_reach_window_with_a_low_sill_stays_shut(tmp_path, site):
+    """No false pass: a window with a 0.40 m sill is not a door, even in the relaxed re-run (its steps up to 0.45 m
+    must not turn the sill into a threshold)."""
+    h = two_rooms(opening=False)
+    h.add("W_I", "wall", walk_wall(4.9, 0.2, 5.1, 4.8, 0.15, 3.0, [(2.0, 2.9, 0.55)]),
+          walk_wall(4.9, 0.2, 5.1, 4.8, 2.3, 3.0))
+    h.add("GZ1", "glazing", box(4.95, 2.0, 0.55, 5.05, 2.9, 2.3), openable=0.5)
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.passed is False and "S02" in r.detail, r.detail
+
+
+def test_reach_passage_measured_wide_enough_is_not_verified(tmp_path, site):
+    """M4: a 0.46 m gap in a thin wall, centred between two grid columns. The lenient body (0.40 m wide) fits on
+    neither column (0.18 m from a jamb), but the passage measured wall to wall is over 0.45 m: not verified."""
+    h = two_rooms(opening=False)
+    h.add("W_I", "wall", walk_wall(4.9, 0.2, 5.1, 4.8, 0.15, 3.0, [(2.07, 2.53, 2.3)]))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "S02" in r.detail and r.passed is not False, r.detail
+
+
+def test_reach_door_leaf_in_an_uncut_wall_is_not_verified(tmp_path, site):
+    """M5: a door leaf drawn inside a wall with no opening cut: the relaxed re-run cuts the host along the leaf."""
+    h = two_rooms(opening=False)
+    h.add("D1", "door", box(4.97, 2.0, 0.15, 5.03, 2.9, 2.25))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "W_I were cut for the door leaf D1" in _nv_why(r, "S02"), r.detail
+
+
+def test_find_allows_1_mm_of_float_error(tmp_path, site):
+    """M6 (rivRWAZ): a step exactly at the limit is within it (0.45 - 0.15 > 0.30 in floating point)."""
+    nav = walk.build_navgraph(two_rooms().load(tmp_path, site), site, SPEC)
+    i = int(np.argmax(nav.z))
+    assert nav.find(np.array([nav.col[i]]), np.array([nav.z[i] + 0.27 + 1e-9]), 0.27)[0] == i
+    assert nav.find(np.array([nav.col[i]]), np.array([nav.z[i] + 0.275]), 0.27)[0] == -1
+
+
+def _raised_two_rooms(gap):
+    """two_rooms 1 m over the ground with entrance steps, its slab split by a gap under the inner doorway."""
+    h = two_rooms()
+    h.dz = 1.0
+    h.add("SL0", "slab", box(0, 0, -0.15, 5.0 - gap / 2, 5, 0.15), box(5.0 + gap / 2, 0, -0.15, 10, 5, 0.15))
+    h.add("ST_E", "stair", *[box(2.0, -0.3 * k, -1.0, 3.0, -0.3 * (k - 1), 0.15 - 0.15 * k) for k in range(1, 8)])
+    return h
+
+
+@pytest.mark.parametrize("gap,outcome", [(0.4, "NOT_VERIFIED"), (0.7, "FAIL")])
+def test_reach_across_a_gap_in_the_floor(tmp_path, site, gap, outcome):
+    """M7 (XDwbXPS, uo3t6WJ): a 0.4 m gap between two slabs at one level under a doorway is stepped over in the
+    relaxed re-run (up to 0.5 m): not verified. A 0.7 m gap stays a FAIL."""
+    r = _reach(_raised_two_rooms(gap).load(tmp_path, site), site)
+    if outcome == "NOT_VERIFIED":
+        assert r.outcome == "NOT_VERIFIED" and "across a gap of about" in _nv_why(r, "S02"), r.detail
+    else:
+        assert r.passed is False and "S02" in r.detail and "S01" not in r.detail, r.detail
+
+
+def test_egress_door_with_a_step_down_outside_is_not_verified(tmp_path, site):
+    """M8 (x2eWM7i): the house raised 0.3 m with no steps, its floor 0.45 m over the ground: the door still leads
+    straight outside, by a step down; not verified, never failed (1.2 m stays a FAIL, test above)."""
+    h = two_rooms()
+    h.dz = 0.3
+    e = checks(h.load(tmp_path, site), site, EGRESS)["Egress"]
+    assert e.outcome == "NOT_VERIFIED" and "leads to the ground only by a 0.45 m step" in e.detail, e.detail
+
+
+def test_reach_by_a_step_up_to_045_m_is_not_verified_and_named(tmp_path, site):
+    """M9 (lead's policy; TgZzRSm 0.33 m): a step over the riser limit does not prove a room unreachable. Reached
+    only by a 0.33 m step: not verified, with the step named."""
+    h = two_rooms()
+    h.add("SL2", "slab", box(5.1, 0.2, 0.15, 9.8, 4.8, 0.48))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "by a 0.33 m step at" in _nv_why(r, "S02"), r.detail
