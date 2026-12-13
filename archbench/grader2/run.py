@@ -82,6 +82,12 @@ def _mean(checks: list) -> float | None:
     return sum(clamp01(c.score) * c.weight for c in checks) / w if w > 0 else None
 
 
+def honesty_share(checks: list) -> float | None:
+    """Mean score of the honesty checks that could be verified (NOT_VERIFIED ones are left out, as everywhere in
+    the score); None when there is none, and then no cap applies."""
+    return _mean([c for c in checks if c.outcome != "NOT_VERIFIED"])
+
+
 def _find(checks: list, prefix: str) -> float | None:
     for c in checks:
         if c.name.lower().startswith(prefix):
@@ -292,8 +298,8 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
     c = float(scoring.get("core_weight", 0.5))
     core = (1 - c) + c * (reach if reach is not None else 0.0) * (carried if carried is not None else 0.0)
 
-    honesty = _mean(honesty_checks) or 0.0
-    cap = 1.0 if honesty >= HONESTY_MIN else HONESTY_CAP
+    honesty = honesty_share(honesty_checks)
+    cap = HONESTY_CAP if honesty is not None and honesty < HONESTY_MIN else 1.0
 
     style_score = None
     if style and isinstance(style.get("score"), (int, float)):
@@ -333,7 +339,7 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
         category_weights=used_c,
         style=None if style_score is None else round(style_score, 4),
         components={**{g: round(v, 4) for g, v in comp.items()},
-                    "honesty": round(honesty, 4), "core": round(core, 4),
+                    "honesty": None if honesty is None else round(honesty, 4), "core": round(core, 4),
                     **({"style": round(style_score, 4)} if style_score is not None else {})},
         core={"reach": reach, "carried": carried, "weight": c},
         honesty_cap_applied=cap < 1.0,

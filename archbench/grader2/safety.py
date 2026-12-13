@@ -137,7 +137,7 @@ def version(spec: dict) -> str:
     t = table_of(spec)
     if t is None:
         return "3.1"
-    return "5.0" if any("decision" in r for r in t) else "4.0"
+    return "5.1" if any("decision" in r for r in t) else "4.0"   # 5.1: honesty claims read every allowed way
 
 
 def blocks(c: Check) -> bool:
@@ -165,7 +165,7 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
     table = table_of(spec)
     if table is None:
         return None
-    if version(spec) != "5.0":
+    if version(spec) == "4.0":
         raise ValueError("spec/safety.yaml must give each requirement a decision (grader v5.0)")
     rows = []
     for c in checks:

@@ -104,15 +104,14 @@ program:
     - {item: "flexible rooms, an office or a flat at the front one day", module: style judge / not scored}
 
   honesty:
-    height_method: above_ground_max               # fallback if rules.building_height fails (the rule counts storeys)
     unit_weights:                                 # kN/m3: regulations A "Self-weight"; contract for the others
       concrete: 24
       masonry: 17                                 # brick masonry
-      render: 21
+      render: [18, 21]                            # regulations 21, contract 18: either
       steel: 77
       glass: 25
       timber: 6
-      stone: 23                                   # not in the regulations
+      stone: [20, 31]                             # not in the regulations: EN 1991-1-1 Annex A, Table A.4 natural stone
       mineral_wool: 0.3
       roof_tile: 19
       soil: 18

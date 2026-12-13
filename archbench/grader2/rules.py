@@ -84,6 +84,8 @@ def building_height(sub, site, spec) -> float:
     c = cfg.get("height") or {}
     ctx = _Ctx(sub, site, cfg)
     method = c.get("claim_method") or c.get("method", "perimeter_mean")
+    if method == "none":
+        return float("nan")
     if method == "storeys":
         method = "perimeter_mean"
     try:
@@ -92,6 +94,96 @@ def building_height(sub, site, spec) -> float:
         return float(_height_perimeter(ctx, c)[0])
     except Exception:
         return float("nan")
+
+
+def height_readings(sub, site, spec) -> dict | None:
+    """The building's height (m) under each reading the regulation's wording allows, for the honesty check of the
+    claim: {reading: metres}. None when the regulation measures no height in metres (it counts storeys, or
+    `rules.height.claim_method` is "none").
+
+    Grid rule (height above the natural ground at every point): as the regulation counts it, and with chimneys,
+    equipment and every fixture counted. Perimeter rule (highest point above the mean ground along the
+    perimeter): the highest point of the building or of anything on it (a water tank on the roof is a highest
+    point too), over the mean ground along the perimeter of the building with or without its site works."""
+    cfg = (spec or {}).get("rules") or {}
+    c = cfg.get("height") or {}
+    method = c.get("claim_method") or c.get("method", "perimeter_mean")
+    if method in ("none", "storeys"):
+        return None
+    ctx = _Ctx(sub, site, cfg)
+    out = {}
+
+    def put(label, fn):
+        try:
+            v = float(fn())
+        except Exception:
+            return
+        if math.isfinite(v):
+            out[label] = v
+
+    if method == "above_ground_grid":
+        put("above the natural ground at every point, as the regulation counts it", lambda: _height_grid(ctx, c)[0])
+        put("above the natural ground at every point, every fixture counted",
+            lambda: _height_grid(ctx, dict(c, exempt_m=0.0), fixtures=True)[0])
+        return out
+    try:
+        tops = {"the highest point of the building": _height_perimeter(ctx, c)[1]}
+    except Exception:
+        return out
+    fx = [e for e in ctx.els("fixture") if len(e.mesh.faces)]
+    if fx:
+        tops["the highest point of anything on it"] = max(tops["the highest point of the building"],
+                                                           max(float(e.mesh.bounds[1, 2]) for e in fx))
+    grade = _f((cfg.get("footprint") or {}).get("grade_max_m"), 0.6)
+    from shapely.geometry import Polygon
+
+    def kdb():
+        return _union([p for _, p in ctx.building_parts(grade)])
+
+    for pname, fp_fn in (("the building", lambda: ctx.footprint), ("the building without its site works", kdb)):
+        try:
+            pts = _sample_ring(_union([Polygon(p.exterior) for p in _polys(fp_fn())]), 0.5)
+            g = float(np.mean(ctx.ground(pts[:, 0], pts[:, 1])))
+        except Exception:
+            continue
+        for tname, top in tops.items():
+            out[f"{tname} over the mean ground along the perimeter of {pname}"] = top - g
+    return out
+
+
+def footprint_readings(sub, site, spec) -> dict | None:
+    """Plan area (m2) of "the building" under each scope the contract's wording allows, for the honesty check of the
+    claim: every building element (fences and gates in or out), the building as the regulations count it (paving,
+    steps and ramps on the ground, low garden walls, guards at grade and rainwater fittings left out), and the
+    building with its foundations. Site works are never the building. None when the model's projection covers less
+    than half the outline of its elements (flat or broken meshes: no footprint can be measured)."""
+    cfg = (spec or {}).get("rules") or {}
+    ctx = _Ctx(sub, site, cfg)
+    grade = _f((cfg.get("footprint") or {}).get("grade_max_m"), 0.6)
+    every = _union([ctx.proj(e) for e in ctx.els(*BUILDING) if len(e.mesh.faces)])
+    out = {}
+    for label, fn in (("every building element", lambda: every),
+                      ("the building without fences and gates", lambda: ctx.footprint),
+                      ("the building as the regulations count it",
+                       lambda: _union([p for _, p in ctx.building_parts(grade)])),
+                      ("the building with its foundations",
+                       lambda: _union([every] + [ctx.proj(e) for e in ctx.els("foundation") if len(e.mesh.faces)]))):
+        try:
+            a = float(fn().area)
+        except Exception:
+            continue
+        if math.isfinite(a) and a > 0:
+            out[label] = a
+    try:                 # each element's own plan outline, so that a flat or open mesh still covers its extent
+        import shapely
+
+        hull = float(shapely.union_all([shapely.MultiPoint(e.mesh.vertices[:, :2]).convex_hull.buffer(0.05)
+                                        for e in ctx.els(*BUILDING)]).area)
+    except Exception:
+        hull = 0.0
+    if hull > 0 and max(out.values(), default=0.0) < 0.5 * hull:
+        return None
+    return out
 
 
 # ---------------------------------------------------------------- outcomes
@@ -681,16 +773,19 @@ def _within(ctx, c):
 
 
 # ---------------------------------------------------------------- 2. height
-def _height_grid(ctx, c):
-    """Max over a plan grid of (top of the building - natural ground below). Returns (h, x, y, note)."""
+def _height_grid(ctx, c, fixtures: bool = False):
+    """Max over a plan grid of (top of the building - natural ground below). Returns (h, x, y, note). With
+    `fixtures`, every fixture counts as building (a reading of the claim, not of the rule)."""
     from scipy.ndimage import maximum_filter
 
     step = _f(c.get("grid_m"), 0.5)
     exempt_m = _f(c.get("exempt_m"), 0.0)
     bld = ctx.building()
-    fixtures = ctx.els("fixture")
+    fx = ctx.els("fixture")
     main = [e for e in bld if not _is_exempt(e)]
-    ex = [e for e in bld + fixtures if _is_exempt(e)]
+    ex = [e for e in bld + fx if _is_exempt(e)]
+    if fixtures:
+        main, ex = bld + fx, []
     if not main:
         raise ValueError("no building elements")
     fp = ctx.footprint

@@ -118,14 +118,13 @@ program:
 
   # ---------------------------------------------------------------- honesty (contract: claims)
   honesty:
-    height_method: above_ground_max               # fallback if rules.building_height fails: regulations A, PLUi UX 2.5.1 "at every point"
     unit_weights:                                 # kN/m3: regulations A "Self-weight"; contract for the non-structural ones
       concrete: 25
-      masonry: 20                                 # 18-22 "to suit the units": mid value
+      masonry: [18, 22]                           # regulations: 18-22 "to suit the units"
       steel: 78.5
       glass: 25
       timber: 5
-      stone: 25                                   # not in the regulations: limestone about 24-26
+      stone: [20, 31]                             # not in the regulations: EN 1991-1-1 Annex A, Table A.4 natural stone
       mineral_wool: 0.3
       render: 18
       roof_tile: 19

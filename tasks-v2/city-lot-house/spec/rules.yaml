@@ -16,7 +16,8 @@ rules:
     max_storeys: 3                # RDTR / Perda 5/2022 art. 102: at most 3 storeys
     not_room_types: [stair]
     merge_m: 0.5
-    claim_method: perimeter_mean  # building_height() for the claims: highest point above the mean perimeter ground
+    claim_method: none            # the regulations count storeys and define no height in metres: the height claim
+                                  # cannot be checked against them (not verified)
   footprint:
     name: KDB building coverage (RDTR)
     source: regulations A

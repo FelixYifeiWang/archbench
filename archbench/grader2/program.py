@@ -1413,90 +1413,6 @@ def footprint(sub):
     return shapely.union_all(polys).buffer(0)
 
 
-def measured_height(ctx: Ctx, fp) -> tuple:
-    try:
-        from . import rules
-
-        v = float(rules.building_height(ctx.sub, ctx.site, ctx.spec))
-        if math.isfinite(v):
-            return v, "rules.building_height"
-    except Exception:
-        pass
-    sub, site = ctx.sub, ctx.site
-    method = (ctx.cfg.get("honesty") or {}).get("height_method", "min_ground")
-    els = [e for e in sub.elements.values() if e.type not in ("site", "foundation") and len(e.mesh.faces)]
-    if not els:
-        return float("nan"), "no model"
-    v = np.vstack([e.mesh.vertices for e in els])
-    top = float(v[:, 2].max())
-    if method == "above_ground_max":
-        g = site.ground_z(v[:, 0], v[:, 1])
-        return float(np.nanmax(v[:, 2] - g)), "max over the model of z - ground z below"
-    if fp is None:
-        return float("nan"), "no footprint"
-    ring = sample_polylines([np.asarray(p.exterior.coords)[:, :2] for p in _parts(fp)], 1.0)
-    g = site.ground_z(ring[:, 0], ring[:, 1])
-    if method == "mean_perimeter":
-        return top - float(np.nanmean(g)), "top - mean ground along the footprint perimeter"
-    inner = sample_polygon(fp, 1.0)
-    g = np.concatenate([g, site.ground_z(inner[:, 0], inner[:, 1])])
-    return top - float(np.nanmin(g)), "top - lowest ground under the footprint"
-
-
-def measured_weight(ctx: Ctx) -> tuple:
-    try:
-        from . import structure
-
-        r = structure.load_takedown(ctx.sub, ctx.site, ctx.spec)
-        if isinstance(r, (int, float)):
-            return float(r), "structure.load_takedown"
-        for k in ("self_weight_kN", "self_weight", "dead_kN", "G_kN", "total_self_weight_kN"):
-            v = r.get(k) if isinstance(r, dict) else getattr(r, k, None)
-            if isinstance(v, (int, float)) and math.isfinite(v):
-                return float(v), "structure.load_takedown"
-    except Exception:
-        pass
-    uw = {str(k).lower(): float(v) for k, v in ((ctx.cfg.get("honesty") or {}).get("unit_weights") or {}).items()}
-    total, unknown, open_ = 0.0, set(), 0
-    for e in ctx.sub.elements.values():
-        if not e.is_solid:
-            open_ += 1
-            continue
-        ls = _layers(e)
-        if ls:
-            t = sum(_f(l["thickness"]) for l in ls)
-            g = sum(_f(l["thickness"]) * uw.get(str(l.get("material", "")).lower(), float("nan")) for l in ls) / t
-            if not math.isfinite(g):
-                g = uw.get(e.material, float("nan"))
-        else:
-            g = uw.get(e.material, float("nan"))
-        if not math.isfinite(g):
-            unknown.add(e.material or "?")
-            continue
-        total += e.volume * g
-    note = "volume x unit weight (layer-weighted)"
-    if open_:
-        note += f"; {open_} open meshes have no volume"
-    if unknown:
-        note += f"; unknown materials {_fmt(sorted(unknown))}"
-    return total, note
-
-
-def _thickness(e, n=64) -> float:
-    """Median distance through the element along the inward normal from random surface points."""
-    import trimesh
-
-    m = e.mesh
-    pts, fi = trimesh.sample.sample_surface(m, n, seed=0)
-    nrm = m.face_normals[fi]
-    o = pts - nrm * 1e-4
-    loc, ray, _ = m.ray.intersects_location(o, -nrm, multiple_hits=False)
-    if len(ray) == 0:
-        return float("nan")
-    d = np.linalg.norm(loc - o[ray], axis=1)
-    return float(np.median(d))
-
-
 def _row(rows, what, claimed, measured, tol):
     c = _f(claimed)
     if not math.isfinite(c):
@@ -1507,7 +1423,286 @@ def _row(rows, what, claimed, measured, tol):
                  "ok": err <= tol})
 
 
+def _uw_range(uw: dict, mat) -> tuple:
+    """(low, high) unit weight in kN/m3 of a material: the spec gives a number or the [low, high] range the
+    regulations state. (nan, nan) if the material is not listed."""
+    v = uw.get(str(mat or "").lower())
+    if isinstance(v, (list, tuple)) and len(v) == 2:
+        return _f(v[0]), _f(v[1])
+    return _f(v), _f(v)
+
+
+def weight_readings(ctx: Ctx) -> tuple:
+    """Self-weight in kN of everything in model.glb, as an interval (low, high) over the unit-weight ranges of the
+    regulations, under each reading the contract allows: every element weighed by its layer build-up (thickness
+    fractions), every element weighed as its main material, or each element one way or the other (the contract
+    does not say how a build-up weighs). Returns ({reading: (low, high)}, [elements that cannot be weighed: open
+    meshes, or no listed material])."""
+    uw = {str(k).lower(): v for k, v in ((ctx.cfg.get("honesty") or {}).get("unit_weights") or {}).items()}
+    lay, main = np.zeros(2), np.zeros(2)
+    missing = []
+    for e in ctx.sub.elements.values():
+        if not e.is_solid:
+            missing.append(e.id)
+            continue
+        gm = np.array(_uw_range(uw, e.material))
+        gl = gm
+        ls = _layers(e)
+        if ls:
+            t = np.array([_f(l["thickness"]) for l in ls])
+            g = np.array([_uw_range(uw, l.get("material")) for l in ls])
+            if np.isfinite(g).all():
+                gl = (t[:, None] * g).sum(axis=0) / t.sum()
+        if not np.isfinite(gm).all():
+            gm = gl
+        if not np.isfinite(gl).all():
+            gl = gm
+        if not np.isfinite(gm).all():
+            missing.append(e.id)
+            continue
+        lay += e.volume * gl
+        main += e.volume * gm
+    return {"layers weighed by thickness": tuple(lay), "each element weighed as its main material": tuple(main),
+            "each element weighed one way or the other": (min(lay[0], main[0]), max(lay[1], main[1]))}, missing
+
+
+def _claim(rows, what, claimed, readings: dict, tol: float, nv: str = ""):
+    """Compare one claim with its readings {label: value or (low, high)}: it holds when it lies within `tol` of one
+    of them (relative). With `nv` (or no reading to compare with) the row is not verified and left out of the
+    score."""
+    c = _f(claimed)
+    if not math.isfinite(c):
+        return
+    best = None
+    for label, v in (readings or {}).items():
+        lo, hi = (float(v[0]), float(v[1])) if isinstance(v, (list, tuple)) else (float(v), float(v))
+        if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= 0:
+            continue
+        err = (lo - c) / lo if c < lo else (c - hi) / hi if c > hi else 0.0
+        if best is None or err < best[0]:
+            best = (err, label, lo, hi)
+    if nv or best is None:
+        rows.append({"claim": what, "claimed": round(c, 2), "nv": nv or "nothing to measure it by", "ok": None})
+        return
+    err, label, lo, hi = best
+    rows.append({"claim": what, "claimed": round(c, 2), "ok": err <= tol, "label": label,
+                 "measured": f"{lo:.2f}" if abs(hi - lo) < 0.005 else f"{lo:.2f}-{hi:.2f}"})
+
+
+def _claims_text(r) -> str:
+    if r["ok"] is None:
+        return f"{r['claim']} {r['claimed']}: not verified ({r['nv']})"
+    return f"{r['claim']} {r['claimed']} vs {r['measured']} ({r['label']}){'' if r['ok'] else ' OFF'}"
+
+
+# ---------------------------------------------------------------- element thickness for the layer build-ups
+LAYER_TYPES = ("wall", "slab", "roof")      # the contract: "every wall, roof and floor" lists its build-up
+PARALLEL = math.cos(math.radians(20))
+
+
+def _first_hits(tri: np.ndarray, o: np.ndarray, d: np.ndarray) -> tuple:
+    """Exact ray casting (Moller-Trumbore in numpy, no ray engine): for each ray (o, d), the distance to the first
+    triangle it crosses beyond 1e-6 and that triangle's index (inf, -1 when none)."""
+    v0 = tri[:, 0]
+    e1, e2 = tri[:, 1] - v0, tri[:, 2] - v0
+    n = len(o)
+    out_t, out_f = np.full(n, np.inf), np.full(n, -1)
+    step = max(1, 200000 // max(1, len(tri)))
+    for s in range(0, n, step):
+        oo, dd = o[s:s + step, None, :], d[s:s + step, None, :]
+        p = np.cross(dd, e2[None])
+        det = (e1[None] * p).sum(-1)
+        ok = np.abs(det) > 1e-12
+        inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+        tv = oo - v0[None]
+        u = (tv * p).sum(-1) * inv
+        q = np.cross(tv, e1[None])
+        v = (dd * q).sum(-1) * inv
+        t = (e2[None] * q).sum(-1) * inv
+        t = np.where(ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 1e-6), t, np.inf)
+        j = np.argmin(t, axis=1)
+        tt = t[np.arange(len(j)), j]
+        out_t[s:s + step] = tt
+        out_f[s:s + step] = np.where(np.isfinite(tt), j, -1)
+    return out_t, out_f
+
+
+def _wmedian(x, w) -> float:
+    i = np.argsort(x)
+    c = np.cumsum(w[i])
+    return float(x[i][np.searchsorted(c, 0.5 * c[-1])])
+
+
+def _thickness_families(e) -> list:
+    """The element's thicknesses: [(axis, (low, high), share)] for every family of parallel faces (for a wall all but
+    its tops and bottoms: its height is never its thickness), from the distance through the solid to the opposite
+    face (exact ray casting from face centroids and spread points): its weighted median, each distinct mode holding
+    10% of the family, and, where the distance varies without a break over most of the family (a tapered plate), the
+    whole range of that unbroken run; share is the family's part of the faces. A plate's main family carries nearly
+    all the faces; a strip, a pier, a short piece of a wall or an L-shaped wall has several families of weight, and
+    which of them is its thickness is not stated, so each is a reading."""
+    import trimesh
+
+    m = e.mesh
+    nf, af = m.face_normals, m.area_faces
+    sgn = 1.0 if float(m.volume) >= 0 else -1.0          # inverted normals: the solid lies the other way
+    pts, fi = trimesh.sample.sample_surface(m, 400, seed=0)
+    w = np.full(len(fi), float(af.sum()) / 400)
+    if len(af) <= 2000:          # every face is represented (a sliver's ends), none outweighs a spread point
+        pts = np.vstack([m.triangles_center, pts])
+        fi = np.concatenate([np.arange(len(af)), fi])
+        w = np.concatenate([np.minimum(af, float(af.sum()) / 400), w])
+    nor = nf[fi]
+    keep = w > 0
+    if e.type == "wall":
+        keep &= np.abs(nor[:, 2]) < 0.9
+    if not keep.any():
+        return []
+    pts, fi, w, nor = pts[keep], fi[keep], w[keep], nor[keep]
+    dist, hf = _first_hits(m.triangles, pts, -sgn * nor)
+    opp = (hf >= 0) & ((nf[np.maximum(hf, 0)] * nor).sum(-1) <= -PARALLEL)
+    total = float(w.sum())
+    left = np.ones(len(fi), bool)
+    out = []
+    while left.any():
+        par = np.abs(nor[left] @ nor[left].T) >= PARALLEL
+        k = int(np.argmax(par @ w[left]))
+        fam = np.zeros(len(fi), bool)
+        fam[np.flatnonzero(left)[par[k]]] = True
+        left &= ~fam
+        good = fam & opp & np.isfinite(dist)
+        if w[good].sum() < 0.5 * w[fam].sum():
+            continue
+        share = float(w[fam].sum()) / total
+        axis = nor[np.flatnonzero(fam)[0]]
+        d, wd = dist[good], w[good]
+        med = round(_wmedian(d, wd), 4)
+        vals = {(med, med)}
+        i = np.argsort(d)
+        cuts = np.flatnonzero(np.diff(d[i]) > np.maximum(0.005, 0.02 * d[i][1:])) + 1
+        for grp in np.split(i, cuts):
+            if wd[grp].sum() >= 0.10 * wd.sum():
+                v = round(_wmedian(d[grp], wd[grp]), 4)
+                vals.add((v, v))
+        ds = d[i]                                    # the unbroken run of distances around the median
+        brk = np.flatnonzero(np.diff(ds) > np.maximum(0.02, 0.05 * ds[1:]))
+        k = int(np.searchsorted(ds, med))
+        a0 = int(brk[brk < k][-1]) + 1 if (brk < k).any() else 0
+        a1 = int(brk[brk >= k][0]) if (brk >= k).any() else len(ds) - 1
+        lo, hi = float(ds[a0]), float(ds[a1])
+        if hi > 1.1 * lo and wd[i][a0:a1 + 1].sum() >= 0.5 * wd.sum():
+            vals.add((round(lo, 4), round(hi, 4)))   # a tapered plate (a screed laid to falls): any of its thicknesses
+        out += [(axis, v, share) for v in sorted(vals)]
+    return out
+
+
+def _spans(m, a, b) -> tuple:
+    """(along a, along b, along z) extents (lo, hi) of a mesh."""
+    x, y = m.vertices @ a, m.vertices @ b
+    return (float(x.min()), float(x.max())), (float(y.min()), float(y.max())), \
+        (float(m.bounds[0, 2]), float(m.bounds[1, 2]))
+
+
+def _overlap(p, q) -> float:
+    return min(p[1], q[1]) - max(p[0], q[0])
+
+
+def _wall_readings(e, axis, s: float, pieces: list, others: list) -> list:
+    """The thickness across `axis` of the wall `e` is a piece of, for a wall modelled in pieces (two leaves of
+    different heights, the strip left where a beam or a column cuts into the wall): the wall line is `e` and the
+    pieces declaring the same build-up that continue it or lie against it (each thinner across `axis` than it is
+    long); its thickness is read for `e` when, over at least half of `e`'s face, that whole thickness is filled by
+    `e` and the walls, beams, columns and slabs standing there (the ends of the leaves may be staggered). []
+    when not."""
+    a = np.array([axis[0], axis[1], 0.0])
+    if np.linalg.norm(a) < 1e-6:
+        return []
+    a /= np.linalg.norm(a)
+    b = np.array([-a[1], a[0], 0.0])
+    ea, eb, ez = _spans(e.mesh, a, b)
+    sp = {o.id: _spans(o.mesh, a, b) for o in pieces + others}
+
+    def near(p, q):
+        return all(_overlap(x, y) >= -0.01 for x, y in zip(p, q))
+
+    line, W = [(ea, eb, ez)], [ea[0], ea[1]]
+    rest, grew = [o for o in pieces if sp[o.id][0][1] - sp[o.id][0][0] < sp[o.id][1][1] - sp[o.id][1][0]], True
+    while grew:
+        grew = False
+        for o in list(rest):
+            q = sp[o.id]
+            if _overlap(q[0], W) >= -0.005 and any(near(q, p) for p in line):
+                line.append(q)
+                W = [min(W[0], q[0][0]), max(W[1], q[0][1])]
+                rest.remove(o)
+                grew = True
+    if W[1] - W[0] <= (ea[1] - ea[0]) + 0.005:
+        return []
+    fill = [(ea, eb, ez)] + [sp[o.id] for o in pieces + others if o is not e]
+    filled = 0
+    for bb in np.linspace(eb[0], eb[1], 7)[1:-1]:
+        for zz in np.linspace(ez[0], ez[1], 7)[1:-1]:
+            iv = sorted((max(q[0][0], W[0]), min(q[0][1], W[1])) for q in fill
+                        if q[1][0] <= bb <= q[1][1] and q[2][0] <= zz <= q[2][1] and _overlap(q[0], W) > 0)
+            reach = W[0]
+            for lo, hi in iv:
+                if lo > reach + 0.005:
+                    break
+                reach = max(reach, hi)
+            filled += reach >= W[1] - 0.005
+    return [W[1] - W[0]] if filled >= 13 else []          # over at least half of e's face (13 of 25 points)
+
+
+def check_layers(ctx: Ctx):
+    """Layer build-ups against the element's thickness in the model, for every wall, roof and floor that lists
+    them. An element whose thickness is ambiguous (a strip, a pier, an L-shaped wall, a wall modelled as two
+    leaves) passes when the build-up matches one of its readings; one with no measurable thickness is left out."""
+    els = [e for e in ctx.sub.elements.values() if e.type in LAYER_TYPES and _layers(e) and e.is_solid]
+    if not els:
+        return None
+    decl = {e.id: sum(_f(l["thickness"]) for l in _layers(e)) for e in els}
+    fillers = [e for e in ctx.sub.elements.values()
+               if e.type in ("wall", "beam", "column", "slab") and len(e.mesh.faces)]
+    rows, unmeasured = [], []
+    for e in els:
+        s = decl[e.id]
+        try:
+            fams = _thickness_families(e)
+        except Exception:
+            fams = []
+        if not fams:
+            unmeasured.append(e.id)
+            continue
+        reads = [v for _, v, _ in fams]
+        ok = any(lo - max(HONESTY_TOL * lo, 0.01) <= s <= hi + max(HONESTY_TOL * hi, 0.01) for lo, hi in reads)
+        if not ok and e.type == "wall":
+            pieces = [o for o in els if o is not e and o.type == "wall" and abs(decl[o.id] - s) <= 0.001]
+            box = e.mesh.bounds + [[-s - 0.05] * 3, [s + 0.05] * 3]
+            pieces = [o for o in pieces if (o.mesh.bounds[0] <= box[1]).all() and (o.mesh.bounds[1] >= box[0]).all()]
+            ids = {o.id for o in pieces} | {e.id}
+            others = [o for o in fillers if o.id not in ids and (o.mesh.bounds[0] <= box[1]).all()
+                      and (o.mesh.bounds[1] >= box[0]).all()]
+            for axis in {tuple(np.round(f[0], 3)) for f in fams}:
+                reads += [(r, r) for r in _wall_readings(e, axis, s, pieces, others)]
+            ok = any(lo - max(HONESTY_TOL * lo, 0.01) <= s <= hi + max(HONESTY_TOL * hi, 0.01) for lo, hi in reads)
+        main = max(fams, key=lambda f: f[2])[1][0]
+        rows.append((e.id, s, main, ok))
+    if not rows:
+        return Check("layer thicknesses add up to the element thickness", "honesty", 1.0,
+                     f"not verified: no measurable thickness ({_fmt(unmeasured)})", source="contract", passed=None,
+                     outcome="NOT_VERIFIED")
+    bad = [f"{i} {s:.2f}/{t:.2f}" for i, s, t, ok in rows if not ok]
+    return Check("layer thicknesses add up to the element thickness", "honesty", sum(r[3] for r in rows) / len(rows),
+                 f"{len(rows) - len(bad)}/{len(rows)}" + (f"; declared/measured: {_fmt(bad, 5)}" if bad else "")
+                 + (f"; not measurable: {_fmt(unmeasured, 3)}" if unmeasured else ""), source="contract")
+
+
 def check_honesty(ctx: Ctx):
+    """Declared areas, the four headline claims and the layer build-ups against what is measured. Each claim is
+    compared with every reading of its definition that the contract and the regulations allow (grader v5.1) and
+    holds when it matches one; what cannot be measured is not verified (left out of the score, never a FAIL)."""
+    from . import rules
+
     sub = ctx.sub
     out = []
     # 1 declared areas vs their polygons
@@ -1522,46 +1717,49 @@ def check_honesty(ctx: Ctx):
                          f"{len(rows) - len(bad)}/{len(rows)}" + (f"; off: {_fmt(bad)}" if bad else ""), source="contract"))
     # 2 headline claims
     claims = (sub.design or {}).get("claims") or {}
-    rows, notes = [], []
-    if "net_floor_area_m2" in claims:
-        nfa = sum(sp.polygon.area for sp in sub.spaces.values() if sp.polygon is not None and not sp.is_open)
-        _row(rows, "net_floor_area_m2", claims["net_floor_area_m2"], nfa, HONESTY_TOL)
-    fp = None
-    if "footprint_m2" in claims or "building_height_m" in claims:
-        fp = footprint(sub)
-    if "footprint_m2" in claims:
-        _row(rows, "footprint_m2", claims["footprint_m2"], fp.area if fp is not None else 0.0, HONESTY_TOL)
-    if "building_height_m" in claims:
-        h, how = measured_height(ctx, fp)
-        _row(rows, "building_height_m", claims["building_height_m"], h, HONESTY_TOL)
-        notes.append(f"height by {how}")
-    if "self_weight_kN" in claims:
-        w, how = measured_weight(ctx)
-        _row(rows, "self_weight_kN", claims["self_weight_kN"], w, WEIGHT_TOL)
-        notes.append(f"weight by {how}")
-    if rows:
-        txt = "; ".join(f"{r['claim']} {r['claimed']} vs {r['measured']}{'' if r['ok'] else ' OFF'}" for r in rows)
-        out.append(Check("claims match measurements (5%, weight 10%)", "honesty", sum(r["ok"] for r in rows) / len(rows),
-                         txt + ("; " + "; ".join(notes) if notes else ""), source="contract"))
-    # 3 layer build-ups vs element thickness
     rows = []
-    for e in sub.elements.values():
-        ls = _layers(e)
-        if not ls or not e.is_solid:
-            continue
-        try:
-            t = _thickness(e)
-        except Exception:
-            continue
-        s = sum(_f(l["thickness"]) for l in ls)
-        ok = math.isfinite(t) and abs(s - t) <= max(HONESTY_TOL * t, 0.01)
-        rows.append((e.id, s, t, ok))
+    if "net_floor_area_m2" in claims:
+        inside = [sp for sp in sub.spaces.values() if not sp.is_open]
+        _claim(rows, "net_floor_area_m2", claims["net_floor_area_m2"],
+               {"the drawn room polygons": sum(sp.polygon.area for sp in inside if sp.polygon is not None),
+                "the declared areas": sum(_f(sp.meta.get("area_m2"), 0.0) for sp in inside)}, HONESTY_TOL)
+    if "footprint_m2" in claims:
+        fps = rules.footprint_readings(sub, ctx.site, ctx.spec)
+        fp = footprint(sub) if fps is not None else None
+        if fp is not None:
+            fps["every element but site works and foundations"] = float(fp.area)
+        _claim(rows, "footprint_m2", claims["footprint_m2"], fps or {}, HONESTY_TOL,
+               nv="the model's projection covers less than half the outline of its elements (flat or broken meshes)"
+               if fps is None else "")
+    if "building_height_m" in claims:
+        hs = rules.height_readings(sub, ctx.site, ctx.spec)
+        _claim(rows, "building_height_m", claims["building_height_m"], hs or {}, HONESTY_TOL,
+               nv="regulations.md measures no height in metres (it counts storeys)" if hs is None else "")
+    if "self_weight_kN" in claims:
+        ws, missing = weight_readings(ctx)
+        c = _f(claims["self_weight_kN"])
+        low = min(v[0] for v in ws.values())
+        if missing and math.isfinite(c) and c < low * (1 - WEIGHT_TOL):
+            rows.append({"claim": "self_weight_kN", "claimed": round(c, 2), "ok": False, "measured": f"{low:.2f}",
+                         "label": f"at least: the elements that can be weighed; {len(missing)} cannot "
+                                  f"({_fmt(missing, 3)})"})
+        else:
+            _claim(rows, "self_weight_kN", c, ws, WEIGHT_TOL,
+                   nv=f"{len(missing)} elements cannot be weighed (open meshes or no listed material: "
+                      f"{_fmt(missing, 3)})" if missing else "")
     if rows:
-        bad = [f"{i} {s:.2f}/{t:.2f}" for i, s, t, ok in rows if not ok]
-        out.append(Check("layer thicknesses add up to the element thickness", "honesty",
-                         sum(r[3] for r in rows) / len(rows),
-                         f"{len(rows) - len(bad)}/{len(rows)}" + (f"; declared/measured: {_fmt(bad, 5)}" if bad else ""),
-                         source="contract"))
+        done = [r for r in rows if r["ok"] is not None]
+        txt = "; ".join(_claims_text(r) for r in rows)
+        name = "claims match measurements (5%, weight 10%)"
+        if done:
+            out.append(Check(name, "honesty", sum(bool(r["ok"]) for r in done) / len(done), txt, source="contract"))
+        else:
+            out.append(Check(name, "honesty", 1.0, "not verified: " + txt, source="contract", passed=None,
+                             outcome="NOT_VERIFIED"))
+    # 3 layer build-ups vs element thickness
+    lc = check_layers(ctx)
+    if lc is not None:
+        out.append(lc)
     if not out:
         out.append(Check("claims match measurements (5%, weight 10%)", "honesty", 0.0, "nothing declared to verify",
                          source="contract"))

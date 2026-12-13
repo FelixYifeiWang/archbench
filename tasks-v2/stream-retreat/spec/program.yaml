@@ -71,11 +71,10 @@ program:
     - {item: "long, low, of its own stone", module: style judge}
 
   honesty:
-    height_method: mean_perimeter                 # fallback if rules.building_height fails: zoning, mean ground along the perimeter
     unit_weights:                                 # kN/m3: regulations A "Self-weight"; contract for the non-structural ones
       concrete: 24
-      stone: 23                                   # stone masonry 22-26, sandstone 23
-      masonry: 23                                 # stone masonry (no brick here)
+      stone: [22, 26]                             # regulations: stone masonry 22-26 (sandstone 23)
+      masonry: [22, 26]                           # stone masonry (no brick here): 22-26
       steel: 77
       glass: 25
       timber: 5

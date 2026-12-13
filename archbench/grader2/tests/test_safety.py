@@ -286,4 +286,4 @@ def test_missing_deliverables_are_graded_under_the_same_rules(tmp_path):
     site = Site.load(TASKS / "meadow-villa" / "site.json")
     report = run.grade(TABLE, site, tmp_path)
     assert (report["gate"]["passed"], report["score"]) == (False, 0.0)
-    assert (report["grader_version"], report["rules"]) == ("5.0", "test-rules")
+    assert (report["grader_version"], report["rules"]) == ("5.1", "test-rules")
