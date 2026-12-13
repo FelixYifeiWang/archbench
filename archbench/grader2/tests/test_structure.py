@@ -1380,3 +1380,63 @@ def test_walls_over_an_open_mesh_the_raster_barely_resolves_have_an_uncertain_lo
     sub = write_submission(tmp_path, els, site, levels=L01)
     c = checks(sub, site, spec_for("meadow-villa"))["Load path to the ground"]
     assert c.outcome == "NOT_VERIFIED" and "over open mesh SL" in c.detail, c.detail
+
+
+def test_a_stair_just_under_the_stated_flood_level_is_not_certainly_in_the_floodway(tmp_path):
+    # the site report gives the 100-year level to 0.1 m (z = -1.2): a stair whose underside is 4 cm below it is within
+    # that precision, so its being in the flood path is not measured; 20 cm below it is
+    site = _channel_site()
+    near = [el("ST", "stair", "concrete", box(10.0, 4.0, -1.24, 11.3, 4.3, -0.78))]
+    c = find(checks(write_submission(tmp_path / "a", near, site), site, spec_for("stream-retreat")), "Floodway")
+    assert c.outcome == "NOT_VERIFIED" and "precision" in c.detail, c.detail
+    deep = [el("ST", "stair", "concrete", box(10.0, 4.0, -1.40, 11.3, 4.3, -0.78))]
+    c = find(checks(write_submission(tmp_path / "b", deep, site), site, spec_for("stream-retreat")), "Floodway")
+    assert c.passed is False, c.detail
+
+
+def _frame_over_sliver(tmp_path, columns_both_ends):
+    # a concrete beam on two columns with a heavy wall on it, over a masonry sliver drawn under its soffit: as drawn
+    # the sliver takes the beam's load near it; read as infill of the frame, the beam carries it to its columns
+    els = [el("C1", "column", "concrete", box(20.0, 20.0, 0.0, 20.3, 20.3, 2.67)),
+           el("B", "beam", "concrete", box(20.0, 20.0, 2.67, 20.3, 24.36, 3.0)),
+           el("U", "wall", "concrete", box(20.0, 20.0, 3.0, 20.3, 24.36, 6.0)),
+           el("W", "wall", "masonry", box(20.09, 21.0, 0.0, 20.21, 21.05, 2.67))]
+    if columns_both_ends:
+        els.append(el("C2", "column", "concrete", box(20.0, 24.06, 0.0, 20.3, 24.36, 2.67)))
+    else:
+        els.append(el("W2", "wall", "masonry", box(20.0, 24.06, 0.0, 20.3, 24.36, 2.67)))
+    site = make_site("city")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    return find(checks(sub, site, spec_for("city-lot-house")), "Columns and walls in compression")
+
+
+def test_masonry_under_a_beam_framing_between_columns_may_be_infill(tmp_path):
+    c = _frame_over_sliver(tmp_path, True)
+    assert c.outcome == "NOT_VERIFIED" and "infill" in c.detail, c.detail
+
+
+def test_masonry_under_a_beam_without_columns_at_both_ends_carries_it(tmp_path):
+    c = _frame_over_sliver(tmp_path, False)
+    assert c.passed is False and "as infill under" not in c.detail, c.detail
+
+
+def test_plates_of_different_materials_are_not_cast_together_in_the_split_reading(tmp_path):
+    # a stone piece abutting a concrete slab at its level rests on it by side contact: one plate as drawn, two when
+    # plates of different materials are not read as cast together
+    els = [el("WA", "wall", "concrete", box(20.0, 20.0, 0.0, 20.2, 24.0, 2.8)),
+           el("WB", "wall", "concrete", box(23.0, 20.0, 0.0, 23.2, 24.0, 2.8)),
+           el("FL", "slab", "concrete", box(20.0, 20.0, 2.8, 24.0, 24.0, 3.2)),
+           el("ST", "slab", "stone", box(24.0, 22.0, 2.96, 24.5, 22.5, 3.2))]
+    site = make_site("meadow")
+    sub = write_submission(tmp_path, els, site, levels=L01)
+    spec = spec_for("meadow-villa")
+    td = structure.load_takedown(sub, site, spec)
+    cfg = structure._cfg(spec)
+    ids = td.model.ids
+    fl, st = ids.index("FL"), ids.index("ST")
+
+    def together(groups):
+        return any(fl in g and st in g for g in groups)
+    assert together(structure._plate_groups(td, cfg))
+    td._split_mat = True
+    assert not together(structure._plate_groups(td, cfg)) and not together(structure._plate_groups(td, cfg, abut=True))

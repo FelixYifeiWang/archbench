@@ -104,6 +104,7 @@ structure:
     allowed_types: [column, foundation]   # only separate piers or columns
     max_pier_area_m2: 10.0        # at most 10 m2 in total plan area
     other_zero_at_m2: 4.0         # est.: walls, floors, fill below the flood score 0 at 4 m2
+    level_precision_m: 0.05       # site report: 100-year levels z = -1.2 and -7.0, given to 0.1 m (half its last digit)
   lateral:
     enabled: false
     reason: "Seismic Design Category A on rock (site report): no seismic lateral check"

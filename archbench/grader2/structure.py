@@ -2739,8 +2739,10 @@ def _plate_groups(td: Takedown, cfg, abut=False) -> list:
     """Slabs and roofs that touch side by side at the same level are one plate (cast together, continuous):
     groups of element indices, by contact in the load path and overlapping z ranges. `abut` (favourable reading): also
     plates of the same structural material whose cells adjoin (8 neighbours) with heights overlapping by 2 cm, though
-    neither rests on the other (a balcony slab beside the floor slab it continues)."""
+    neither rests on the other (a balcony slab beside the floor slab it continues). With `td._split_mat` set (a
+    favourable reading), plates of different structural materials are never one plate: they are not cast together."""
     M, S = td.model, td.supports
+    split = bool(getattr(td, "_split_mat", False))
     plates = [k for k in range(M.n) if M.els[k].type in PLATE_TYPES and len(M.cells[k])]
     pset = set(plates)
     parent = {k: k for k in plates}
@@ -2755,6 +2757,8 @@ def _plate_groups(td: Takedown, cfg, abut=False) -> list:
         for t in np.unique(S.target[k]):
             t = int(t)
             if t in pset and t != k:
+                if split and M.els[k].smat != M.els[t].smat:
+                    continue
                 (a0, a1), (b0, b1) = zr[k], zr[t]
                 if min(a1, b1) - max(a0, b0) > 0.02:          # side by side, not one on top of the other
                     parent[find(k)] = find(t)
@@ -3341,6 +3345,33 @@ def _favourable_readings(td: Takedown, cfg, only: set) -> dict:
         else:
             _read_one(td, cfg, still, "framed into what touches it", tdt, frac, fwhy, reads, base=tds[-1][0])
             td._touched = set(still)
+    # plates still failing in a plate with plates of another material: not cast with them (stone or timber beside
+    # concrete), each spanning to them as its supports
+    still = {k for k in only if k in reads and M.types[k] in PLATE_TYPES
+             and all(_row_fails(M, rr, win) for _, rr in reads[k]["full"])}
+    if still:
+        mixed = {}
+        for g in _plate_groups(td, cfg):
+            mats = {M.els[int(x)].smat for x in g}
+            for k in still & {int(x) for x in g}:
+                other = sorted(str(m) for m in mats - {M.els[k].smat} if m)
+                if other:
+                    mixed[k] = other
+        if mixed:
+            tdo = tds[-1][1]
+            name = "not cast with the plates of another material beside it"
+            tdo._split_mat = True
+            try:
+                _read_one(td, cfg, set(mixed), name, tdo, frac, fwhy, reads, base=tds[-1][0])
+            except Exception as exc:
+                td._reads_note = f"split reading failed: {type(exc).__name__}: {exc}"[:200]
+            else:
+                for k, other in mixed.items():
+                    if k in reads and name in reads[k]["why"]:
+                        reads[k]["why"][name].add(f"the {' and '.join(other)} plates beside it as separate pieces, "
+                                                  f"not cast with it")
+            finally:
+                tdo._split_mat = False
     # beams still failing: not carrying a slab or roof that spans over them to supports on both sides
     still = {k for k in only if k in reads and M.types[k] == "beam"
              and all(_row_fails(M, rr, win) for _, rr in reads[k]["full"])}
@@ -3854,7 +3885,8 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
     certain_txt = ("; in the most favourable credible reading of what the model was not told (supports within the "
                    "build-up band, T-beams, plates spanning along the beams under them, abutting plates continuous, "
                    "beam slices supported across, structural depth up to the mesh, side-by-side beams carrying "
-                   "themselves), under the demand the grader knows for certain (self-weight, area loads, what rests on "
+                   "themselves, plates of different materials not cast together), under the demand the grader knows "
+                   "for certain (self-weight, area loads, what rests on "
                    "it; not what reaches it through side connections or treads resting on treads) {} (the ratio for "
                    "gross failure" + band_txt + ")")
 
@@ -4186,7 +4218,8 @@ def _check_compression(td: Takedown, sub, site, cfg) -> list:
          + (f"; for gross failure {rblock:.2f}: under the demand the grader knows for certain (not what reaches them "
             f"through side connections or treads resting on treads), in the most favourable credible reading of how "
             f"the load shares (each member above spreading its load evenly over its length; pieces of one pier at "
-            f"the same level together), against the largest allowable stress the design codes give for the "
+            f"the same level together; a wall under a beam that rests on columns on both sides of it as infill), "
+            f"against the largest allowable stress the design codes give for the "
             f"material (its grade is not drawn) and the Euler load itself, as the lower end of its {tol - 1:.0%} "
             f"measurement band" if sure else "")
          + f". {good / tot:.1%} of the load in columns and walls is within "
@@ -4289,7 +4322,69 @@ def _compression_favourable(td: Takedown, info: dict, failing: set) -> dict:
         if r < 1.0 and f["u"] * r < out[i][0] - 1e-9:
             out[i] = (f["u"] * r, min(out[i][1], f["u_up"] * f["cert"] * r),
                       "with " + ", ".join(sorted(grp - {i})[:3]) + " as pieces of one pier")
+    # infill of a frame: a beam over the wall resting on columns on both sides of it carries its load to them
+    bounds = {eid: sub_el.mesh.bounds for eid, sub_el in td._sub.elements.items()
+              if eid in td.elements and getattr(sub_el, "mesh", None) is not None and len(sub_el.mesh.faces)}
+    memo: dict = {}
+    for i in failing:
+        f = info[i]
+        if M.types[f["k"]] != "wall" or i not in bounds:
+            continue
+        n_inf = _infill_load(td, i, bounds, memo)
+        if n_inf is None:
+            continue
+        r = min(1.0, n_inf / max(f["N"], 1e-9))
+        nf, nb = f["u"] * r, f["u_up"] * min(f["cert"], r)
+        if nf < out[i][0] - 1e-9 or nb < out[i][1] - 1e-9:
+            beams = ", ".join(sorted(_frame_beams_over(td, i, bounds))[:3])
+            out[i] = (min(out[i][0], nf), min(out[i][1], nb),
+                      f"as infill under {beams}, which rests on columns on both sides of it" if nf < out[i][0] - 1e-9
+                      else out[i][2])
     return out
+
+
+def _frame_beams_over(td: Takedown, i: str, bounds: dict) -> list:
+    """Beams over wall i (plans overlapping, the wall's top within the beam's depth or at its soffit) that rest on
+    columns on both sides of it along their length: a frame beam, with the wall as its infill."""
+    E, bi, out = td.elements, bounds[i], []
+    for b, f in E.items():
+        bb = bounds.get(b)
+        if f["type"] != "beam" or bb is None:
+            continue
+        if (bb[0, 0] > bi[1, 0] + 0.02 or bb[1, 0] < bi[0, 0] - 0.02 or bb[0, 1] > bi[1, 1] + 0.02
+                or bb[1, 1] < bi[0, 1] - 0.02 or not bb[0, 2] - 0.05 <= bi[1, 2] <= bb[1, 2] + 0.05):
+            continue
+        ax = 0 if bb[1, 0] - bb[0, 0] >= bb[1, 1] - bb[0, 1] else 1
+        cs = [(bounds[c][0, ax] + bounds[c][1, ax]) / 2 for c in f["supports"]
+              if c in E and E[c]["type"] == "column" and c in bounds]
+        if any(v <= bi[0, ax] for v in cs) and any(v >= bi[1, ax] for v in cs):
+            out.append(b)
+    return out
+
+
+def _infill_load(td: Takedown, i: str, bounds: dict, memo: dict, depth: int = 0):
+    """The load (kN) wall i carries read as infill under the frame beams over it (None when there are none): its own
+    load and what rests on it, less what those beams carry to their columns: the beams' own shares, the shares of
+    members that also rest on one of them, and, for a wall resting on it that is infill too, the load that wall sheds."""
+    if i in memo:
+        return memo[i]
+    memo[i] = None   # a cycle reads as no frame
+    fb = set(_frame_beams_over(td, i, bounds))
+    if not fb:
+        return None
+    E = td.elements
+    n = float(sum(E[i]["applied_kN"]))
+    for j, f in E.items():
+        s = float(f["supports"].get(i, 0.0))
+        if s <= 0 or j in fb or fb & set(f["supports"]):
+            continue
+        if f["type"] == "wall" and j in bounds and depth < 3:
+            nj = _infill_load(td, j, bounds, memo, depth + 1)
+            if nj is not None and f["carried_kN"] > 0:
+                s *= min(1.0, nj / f["carried_kN"])
+        n += s
+    memo[i] = n
+    return n
 
 
 def _check_wall_slenderness(td: Takedown, cfg, walls, storey) -> Check:
@@ -4809,6 +4904,11 @@ def _check_floodway(td: Takedown, sub, site, cfg) -> Check:
         return a_pier, a_other, a_eff, by_el, a_pier <= mx and a_eff <= 0.0
     a_pier, a_other, a_eff, by_el, ok = measure(base & (M.Z1 > gz + tg))
     _, a_oth2, _, _, ok2 = measure(base & (M.Z1 > gz + tg + rel))
+    # for certain also below the flood level by more than the precision the site gives it (`level_precision_m`: half
+    # its last digit; the stream's report gives z = -1.2 and -7.0, to 0.1 m)
+    prec = float(fw.get("level_precision_m", 0.0))
+    deep = (M.Z0 < fz - prec) & (np.maximum(M.Z0, gz) < fz - prec)
+    _, a_oth3, _, _, ok3 = measure(base & deep & (M.Z1 > gz + tg + rel))
     who = sorted(by_el, key=lambda i: -by_el[i])
     s = ramp_score(a_pier, mx, 2 * mx) * ramp_score(a_eff, 0.0, float(fw.get("other_zero_at_m2", 4.0)))
     d = (f"below the 100-year flood in the flood path and standing above the terrain: piers/columns {a_pier:.2f} m2 "
@@ -4817,6 +4917,11 @@ def _check_floodway(td: Takedown, sub, site, cfg) -> Check:
     if not ok and ok2:
         return Check(name, GROUP, s, "not verified: what stands in the flood path rises above the terrain by less "
                      f"than the terrain grid's relief there ({a_oth2:.2f} m2 of other construction beyond it). " + d,
+                     1.0, value=a_pier, source="regulations B", passed=None, outcome="NOT_VERIFIED")
+    if not ok and ok3:
+        return Check(name, GROUP, s, "not verified: what stands in the flood path is below the 100-year level by less "
+                     f"than the precision the site gives that level ({2 * prec:g} m; {a_oth3:.2f} m2 of other "
+                     f"construction more than {prec:g} m below it). " + d,
                      1.0, value=a_pier, source="regulations B", passed=None, outcome="NOT_VERIFIED")
     return Check(name, GROUP, s, d, 1.0, value=a_pier, source="regulations B", passed=ok)
 
