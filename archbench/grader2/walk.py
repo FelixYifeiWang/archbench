@@ -195,6 +195,9 @@ def _space_label(sub, sid) -> str:
 class NavGraph:
     """The walkable height field of a submission as a graph (see module docstring)."""
 
+    COVER_DEPTH = 0.3   # the ground over a walkable built top this close under it is not stood on: the top is (a
+                        # paving or slab set a little into the ground)
+
     def __init__(self, sub, site, spec):
         self.sub, self.site, self.cfg = sub, site, _cfg(spec)
         self.notes: list[str] = []
@@ -381,7 +384,7 @@ class NavGraph:
                 wet |= ~shapely.contains_xy(allowed, tx, ty)
             nv = np.where(nxt_ok[ti], nxt[ti], 0)
             # a walkable built surface just below (or flush): stand on that; over anything else the ground stays
-            covered = nxt_ok[ti] & (hz[ti] - hz[nv] < 0.3) & cand[nv]
+            covered = nxt_ok[ti] & (hz[ti] - hz[nv] < self.COVER_DEPTH) & cand[nv]
             cand[ti[wet | covered]] = False
         keep = cand & (clear >= cfg["raw_clear_min"])
         o = np.lexsort((hz[keep], hc[keep]))
@@ -890,7 +893,8 @@ def build_navgraph(sub, site, spec) -> NavGraph:
 
 
 # ===================================================================== the relaxed re-run (a FAIL must be certain)
-RELAX_STEP = 0.45      # a single step up to this does not prove a space unreachable (the Stairs check judges risers)
+RELAX_STEP = 0.60      # a single step up to this (about seat height) does not prove a space unreachable (the Stairs
+                       # check judges risers; Egress takes a step down outside a door up to 0.76 m as not verified)
 RELAX_SLOT = 0.50      # a gap in the floor up to this wide, at one level (between slabs under a threshold)
 RELAX_PASSAGE = 0.45   # a passage this wide, wall to wall, is passed (the grid quantises the lenient body width)
 RELAX_PEN = 1000.0     # the cost of one relaxation on the way in: the way found uses as few as it can
@@ -952,7 +956,9 @@ def _relaxed_scene(nav):
     - an element typed "other" is taken as a floor (a landing typed other);
     - door-like glazing (bottom within 0.30 m of a floor, top at least 1.9 m over it, openable > 0 or not given) is
       taken as an open leaf;
-    - a wall or glazing across a door leaf (its host left uncut) is cut through along the leaf (0.9 m deep)."""
+    - a wall or glazing across a door leaf (its host left uncut) is cut through along the leaf (0.9 m deep); across
+      a door drawn as a block (up to 3.5 m wide, at least 1.8 m high), along the wall where the block crosses it; a
+      0.04 m threshold is laid in the cut, at the leaf's bottom."""
     import dataclasses
     import trimesh
 
@@ -1027,6 +1033,7 @@ def _relaxed_scene(nav):
                     cuts.setdefault(k, []).append((trimesh.creation.box(bounds=box),
                                                    (what, _zone(box[0, :2], box[1, :2], z - 0.1, z + 0.25))))
     # door leaves inside an uncut host
+    sills = []
     hosts = {k: e for k, e in els.items() if e.type in ("wall", "glazing") and k not in nav.leaves
              and not e.meta.get("door") and len(e.mesh.faces)}
     if hosts and nav.leaves:
@@ -1042,32 +1049,80 @@ def _relaxed_scene(nav):
             if u[0] * n[1] - u[1] * n[0] < 0:
                 n = -n
             pu, pn = cc @ u, cc @ n
-            if np.ptp(pn) > 0.30 or np.ptp(pu) < 0.4:
+            if np.ptp(pu) < 0.4:
                 continue
             zlo, zhi = float(v[:, 2].min()), float(v[:, 2].max())
-            cen = c0 + u * (pu.max() + pu.min()) / 2 + n * (pn.max() + pn.min()) / 2
-            w = float(np.ptp(pu)) - 0.02
-            T = np.eye(4)
-            T[:2, 0], T[:2, 1], T[:3, 3] = u, n, [cen[0], cen[1], (zlo + 0.02 + zhi) / 2]
-            box = trimesh.creation.box(extents=[w, 0.9, max(zhi - zlo - 0.02, 0.1)], transform=T)
-            bb = box.bounds
-            hit = [h_ for h_, he_ in hosts.items()
-                   if np.all(he_.mesh.bounds[0] < bb[1]) and np.all(he_.mesh.bounds[1] > bb[0])]
-            for h_ in hit:
-                cuts.setdefault(h_, []).append((box, (f"{h_} were cut for the door leaf {k}",
-                                                      (cen, u, n, w / 2, 0.45, zlo - 0.35, zlo + 0.35))))
+            if np.ptp(pn) <= 0.30 + 1e-6:   # a thin leaf: cut along it, 0.9 m deep
+                cen = c0 + u * (pu.max() + pu.min()) / 2 + n * (pn.max() + pn.min()) / 2
+                w = float(np.ptp(pu)) - 0.02
+                T = np.eye(4)
+                T[:2, 0], T[:2, 1], T[:3, 3] = u, n, [cen[0], cen[1], (zlo + 0.02 + zhi) / 2]
+                box = trimesh.creation.box(extents=[w, 0.9, max(zhi - zlo - 0.02, 0.1)], transform=T)
+                bb = box.bounds
+                hit = [h_ for h_, he_ in hosts.items()
+                       if np.all(he_.mesh.bounds[0] < bb[1]) and np.all(he_.mesh.bounds[1] > bb[0])]
+                for h_ in hit:
+                    cuts.setdefault(h_, []).append((box, (f"{h_} were cut for the door leaf {k}",
+                                                          (cen, u, n, w / 2, 0.45, zlo - 0.35, zlo + 0.35))))
+                    sills.append((h_, k, _sill(cen, u, n, w, 0.9, zlo)))
+            elif np.ptp(pu) <= 3.5 and zhi - zlo >= 1.8:
+                # a door drawn as a block (no wider than 3.5 m, door high): cut each wall it crosses where it
+                # crosses it, along the wall and through its thickness (+0.45 m each side)
+                bb = e.mesh.bounds
+                for h_, he_ in hosts.items():
+                    hb = he_.mesh.bounds
+                    if not (np.all(hb[0] < bb[1]) and np.all(hb[1] > bb[0])):
+                        continue
+                    hv = np.asarray(he_.mesh.vertices)[:, :2]
+                    hc = hv.mean(axis=0)
+                    hev = np.linalg.eigh((hv - hc).T @ (hv - hc))[1]
+                    hn, hu = hev[:, 0], hev[:, 1]
+                    if hu[0] * hn[1] - hu[1] * hn[0] < 0:   # a rotation, not a mirror: the box stays outside-out
+                        hn = -hn
+                    hpu, hpn, lpu = (hv - hc) @ hu, (hv - hc) @ hn, (v[:, :2] - hc) @ hu
+                    lo, hi = max(lpu.min(), hpu.min()), min(lpu.max(), hpu.max())
+                    w = float(hi - lo) - 0.02
+                    if w < 0.4:
+                        continue
+                    depth = float(np.ptp(hpn)) + 0.9
+                    cen = hc + hu * (lo + hi) / 2 + hn * (hpn.max() + hpn.min()) / 2
+                    T = np.eye(4)
+                    T[:2, 0], T[:2, 1], T[:3, 3] = hu, hn, [cen[0], cen[1], (zlo + 0.02 + zhi) / 2]
+                    box = trimesh.creation.box(extents=[w, depth, zhi - zlo - 0.02], transform=T)
+                    cuts.setdefault(h_, []).append((box, (f"{h_} were cut for the door leaf {k}",
+                                                          (cen, hu, hn, w / 2, depth / 2, zlo - 0.35, zlo + 0.35))))
+                    sills.append((h_, k, _sill(cen, hu, hn, w, depth, zlo)))
+    cut = set()
     for k, lst in cuts.items():
         mesh, done = _cut_boxes(els[k].mesh, [b for b, _ in lst])
         if done:
             els[k] = dataclasses.replace(els[k], mesh=mesh)
             mods += [m_ for _, m_ in lst]
+            cut.add(k)
+    # a threshold in each door cut: the 2 cm of wall left under it is no floor, and a thick wall leaves a gap
+    for h_, k, plate in sills:
+        if h_ in cut:
+            sid = f"{k}~threshold~{h_}"
+            els[sid] = dataclasses.replace(nav.sub.elements[k], id=sid, type="slab", meta={}, mesh=plate)
     return els, mods
+
+
+def _sill(cen, u, n, w, depth, zlo):
+    """A 0.04 m threshold plate (trimesh box) w along u by depth along n, centred on cen, its top 0.04 m over zlo."""
+    import trimesh
+
+    T = np.eye(4)
+    T[:2, 0], T[:2, 1], T[:3, 3] = u, n, [cen[0], cen[1], zlo + 0.02]
+    return trimesh.creation.box(extents=[w, depth, 0.04], transform=T)
 
 
 class RelaxedNav(NavGraph):
     """The lenient re-run for the spaces the lenient body does not reach: steps up to RELAX_STEP, gaps in the floor
-    up to RELAX_SLOT, passages from RELAX_PASSAGE wall to wall (measured, not left to the grid), and the scene relaxed
-    by `_relaxed_scene`. A space reached only so is not verified, never failed."""
+    up to RELAX_SLOT, passages from RELAX_PASSAGE wall to wall (measured, not left to the grid), the ground stood on
+    where it covers a built top (a footing, a plate sunk in the ground) as well as the top, and the scene relaxed by
+    `_relaxed_scene`. A space reached only so is not verified, never failed."""
+
+    COVER_DEPTH = 0.05   # the ground over a built top is stood on too, unless flush with it (one surface)
 
     def __init__(self, base):
         self.base = base
@@ -1137,7 +1192,9 @@ def _relaxed_reasons(nav, spaces, paths=None) -> dict:
     # where the lenient body stands only in the re-run: a measured passage, or floor only the relaxed scene has
     kb = nav.find(rel.col, rel.z, 0.01)
     tag[rel.nav_r & (rel.narrow | ((kb >= 0) & ~nav.nav_r[np.maximum(kb, 0)])) & (tag < 0)] = narrow_tag
-    texts += ["through a passage", "over floor only the relaxed scene has"]
+    texts += ["through a passage", "over floor only the relaxed scene has",
+              "the ground over a buried top were walked on"]
+    tag[rel.nav_r & (kb < 0) & (rel.code == T["terrain"]) & (tag < 0)] = narrow_tag + 2
     tag[rel.nav_r & (kb < 0) & (tag < 0)] = narrow_tag + 1
     pn = np.where(tag >= 0, RELAX_PEN, 0.0)
     m = rel.nav_r
@@ -1276,11 +1333,11 @@ def check_reach(nav: NavGraph, w: dict) -> list:
     """Every room (and terrace) can be reached on foot from the site access.
 
     FAIL only for a space with a floor that even the relaxed re-run (RelaxedNav: the lenient body stooping to
-    1.50 m, through passages measured from 0.45 m, steps up to 0.45 m, gaps up to 0.50 m, stairwells cut over stairs,
-    "other" taken as floor, door-like glazing opened, door leaves cut through their hosts) cannot reach. Not
-    verified: spaces without a polygon, without a floor at their level, or reached only by the lenient body or the
-    relaxed re-run (the relaxation named). Open spaces and stairs with no floor of their own at their level are not
-    required.
+    1.50 m, through passages measured from 0.45 m, steps up to 0.60 m, gaps up to 0.50 m, the ground over buried
+    tops walked on, stairwells cut over stairs, "other" taken as floor, door-like glazing opened, door leaves cut
+    through their hosts) cannot reach. Not verified: spaces without a polygon, without a floor at their level, or
+    reached only by the lenient body or the relaxed re-run (the relaxation named). Open spaces and stairs with no
+    floor of their own at their level are not required.
     """
     src = (w.get("reach") or {}).get("source", "regulations B")
     sub = nav.sub
@@ -1316,8 +1373,8 @@ def _why_unreached(nav, s) -> str:
     if rel is not None:
         nav = rel
         how = (f"stooping to {nav.cfg['lenient_height']:.2f} m, through a passage of {RELAX_PASSAGE:.2f} m, by a step "
-               f"up to {RELAX_STEP:.2f} m or across a gap up to {RELAX_SLOT:.2f} m, with stairwells cut and door-like "
-               f"glazing open")
+               f"up to {RELAX_STEP:.2f} m or across a gap up to {RELAX_SLOT:.2f} m, on the ground over buried tops, "
+               f"with stairwells cut and door-like glazing open")
     raw = nav.space_raw(s)
     reached = np.nonzero(nav.reach_nav_r | nav.reach_nav)[0]
     if len(raw) == 0 or len(reached) == 0:

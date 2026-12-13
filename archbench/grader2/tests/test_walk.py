@@ -431,10 +431,10 @@ def test_reach_doors_and_gates_open(tmp_path, site, eid, etype, meta, opens):
     assert (r.passed is True) == opens and (r.passed is False) == (not opens), r.detail
 
 
-@pytest.mark.parametrize("dz,outcome", [(0.25, "NOT_VERIFIED"), (0.55, "FAIL")])
+@pytest.mark.parametrize("dz,outcome", [(0.25, "NOT_VERIFIED"), (0.65, "FAIL")])
 def test_reach_step_a_little_over_max_step_is_not_verified(tmp_path, site, dz, outcome):
     """A step up to max_step + lenient_step (0.22 + 0.05 m) is climbed by the lenient body: not verified. A step
-    over RELAX_STEP (0.45 m) is a wall to the relaxed re-run too: a FAIL."""
+    over RELAX_STEP (0.60 m) is a wall to the relaxed re-run too: a FAIL."""
     h = two_rooms()
     h.add("SL2", "slab", box(5.1, 0.2, 0.15, 9.8, 4.8, 0.15 + dz))
     r = _reach(h.load(tmp_path, site), site)
@@ -665,6 +665,38 @@ def test_reach_door_leaf_in_an_uncut_wall_is_not_verified(tmp_path, site):
     assert r.outcome == "NOT_VERIFIED" and "W_I were cut for the door leaf D1" in _nv_why(r, "S02"), r.detail
 
 
+@pytest.mark.parametrize("leaf", [
+    (4.85, 2.0, 0.15, 5.15, 2.9, 2.25),   # kEeUpoi: as thick as a 0.30 m wall (0.30000001 in floating point)
+    (4.5, 2.0, 0.15, 5.5, 2.9, 2.25),     # uo3t6WJ D03: a door drawn as a block 1.0 x 0.9 m across the wall
+])
+def test_reach_thick_door_leaf_in_an_uncut_wall_is_not_verified(tmp_path, site, leaf):
+    """M11: a door leaf as thick as the wall, or a block across it, with no opening cut: the relaxed re-run cuts the
+    wall where the leaf crosses it, along the wall and through its thickness."""
+    h = two_rooms(opening=False)
+    h.add("W_I", "wall", box(4.85, 0.2, 0.15, 5.15, 4.8, 3.0))   # a 0.30 m wall, no opening
+    h.add("D1", "door", box(*leaf))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "W_I were cut for the door leaf D1" in _nv_why(r, "S02"), r.detail
+
+
+def test_reach_door_leaf_in_a_thick_uncut_wall_is_not_verified(tmp_path, site):
+    """M12 (5EEgnaq D02 in the 0.8 m W_GARAGE): the cut through a thick wall keeps no 2 cm sill of wall to stand on
+    (a gap wider than 0.5 m): a threshold is laid in the cut."""
+    h = two_rooms(opening=False)
+    h.add("W_I", "wall", box(4.6, 0.2, 0.15, 5.4, 4.8, 3.0))   # 0.80 m thick, no opening
+    h.add("D1", "door", box(4.96, 2.0, 0.15, 5.04, 2.9, 2.25))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and "W_I were cut for the door leaf D1" in _nv_why(r, "S02"), r.detail
+
+
+def test_reach_door_drawn_lying_flat_cuts_nothing(tmp_path, site):
+    """No false relaxation: a 'door' 0.06 m high (ygDqibX D004) is not a leaf to walk through; the wall stays."""
+    h = two_rooms(opening=False)
+    h.add("D1", "door", box(4.0, 2.0, 1.0, 6.0, 3.0, 1.06))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.passed is False and "S02" in r.detail, r.detail
+
+
 def test_find_allows_1_mm_of_float_error(tmp_path, site):
     """M6 (rivRWAZ): a step exactly at the limit is within it (0.45 - 0.15 > 0.30 in floating point)."""
     nav = walk.build_navgraph(two_rooms().load(tmp_path, site), site, SPEC)
@@ -709,3 +741,17 @@ def test_reach_by_a_step_up_to_045_m_is_not_verified_and_named(tmp_path, site):
     h.add("SL2", "slab", box(5.1, 0.2, 0.15, 9.8, 4.8, 0.48))
     r = _reach(h.load(tmp_path, site), site)
     assert r.outcome == "NOT_VERIFIED" and "by a 0.33 m step at" in _nv_why(r, "S02"), r.detail
+
+
+@pytest.mark.parametrize("footing", [False, True])
+def test_reach_entrance_046_m_over_the_ground_is_not_verified(tmp_path, site, footing):
+    """M10 (uo3t6WJ): the house floor 0.46 m over the ground, no entrance steps drawn; with a footing whose top is
+    0.24 m under the ground along the entrance wall. A single step this high (up to 0.60 m) does not prove the rooms
+    unreachable; and the ground over a buried footing is still the ground, not a 0.70 m step down to the footing."""
+    h = two_rooms()
+    h.dz = 0.31
+    if footing:   # top 0.24 m under the ground, outside the entrance wall (y -0.6 to 0)
+        h.add("FD", "foundation", box(-0.6, -0.6, -1.5 - h.dz, 10.6, 0.2, -0.24 - h.dz))
+    r = _reach(h.load(tmp_path, site), site)
+    assert r.outcome == "NOT_VERIFIED" and r.passed is not False, r.detail
+    assert "0.46 m step" in _nv_why(r, "S01"), r.detail
