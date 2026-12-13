@@ -30,6 +30,7 @@ Grader v5.0 (rule review 2026-12-12, web2/evaluation-rules.json), when the task 
 from __future__ import annotations
 
 import argparse
+import gc
 import importlib
 import json
 import sys
@@ -45,6 +46,9 @@ if __package__ in (None, ""):  # run as a script (python3 -I .../grader2/run.py)
 from .model import Check, clamp01, load_submission  # noqa: E402
 
 MODULES = ("program", "walk", "light", "structure", "rules", "vehicle", "drawings")
+# caches a module leaves on the submission that no later module reads: freed after it, so that a large design's walk
+# graph and structural takedown are not held while the next module runs (the task container has a memory limit)
+DROP_AFTER = {"walk": ("_nav",), "structure": ("_structure_cache",)}
 DEFAULT_WEIGHTS = {"walk": 0.16, "light": 0.13, "structure": 0.16, "rules": 0.12, "program": 0.18,
                    "vehicle": 0.05, "drawings": 0.12}
 DEFAULT_STYLE_WEIGHT = 0.08
@@ -253,6 +257,10 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
                                     + traceback.format_exc(limit=2)[-300:])
             checks.append(Check(f"{name}: module failed to run", name, 0.0, str(exc)[:200]))
         report["timings_s"][name] = round(time.time() - t, 1)
+        for attr in DROP_AFTER.get(name, ()):
+            if getattr(sub, attr, None) is not None:
+                setattr(sub, attr, None)
+        gc.collect()
 
     # ---- rule revision 2026-12-11: the six drawing metrics (drawings.py) replace the v3.1 drawing checks, which
     # stay in the report as notes for the reviewer

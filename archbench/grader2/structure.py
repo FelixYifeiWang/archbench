@@ -3143,19 +3143,33 @@ def _touch_takedown(td: Takedown, cfg, ks: set, groups: dict) -> Takedown:
         if not len(c):
             continue
         grp = set(int(x) for x in groups.get(k, ())) | {k}
-        q = (c[:, None] + offs[None, :]).ravel()
-        qz0, qz1 = np.repeat(M.cz0[k], len(offs)), np.repeat(M.cz1[k], len(offs))
-        qq, kk = M.pairs(q)
-        B = M.IE[kk]
-        ov = np.minimum(M.Z1[kk], qz1[qq]) - np.maximum(M.Z0[kk], qz0[qq])
-        sel = (np.isin(M.types[B], list(TOUCH_TIP)) & M.structural[B] & ~M.frame[B] & (ov > 0.02)
-               & ~np.isin(B, list(grp)) & g[B])
-        idx = np.nonzero(sel)[0]
-        if len(idx):
+        # the touching (element, own cell) pairs, a chunk of k's cells at a time (all at once, a large plate's cells
+        # times the disk offsets times the elements in each column take gigabytes)
+        Bl, Z0l, QZ0l, OWNl = [], [], [], []
+        step_c = max(1, 200_000 // len(offs))
+        for s0 in range(0, len(c), step_c):
+            cc = c[s0:s0 + step_c]
+            q = (cc[:, None] + offs[None, :]).ravel()
+            qz0 = np.repeat(M.cz0[k][s0:s0 + step_c], len(offs))
+            qz1 = np.repeat(M.cz1[k][s0:s0 + step_c], len(offs))
+            qq, kk = M.pairs(q)
+            B = M.IE[kk]
+            ov = np.minimum(M.Z1[kk], qz1[qq]) - np.maximum(M.Z0[kk], qz0[qq])
+            sel = (np.isin(M.types[B], list(TOUCH_TIP)) & M.structural[B] & ~M.frame[B] & (ov > 0.02)
+                   & ~np.isin(B, list(grp)) & g[B])
+            Bl.append(B[sel])
+            Z0l.append(M.Z0[kk][sel])
+            QZ0l.append(qz0[qq][sel])
+            OWNl.append(qq[sel] // len(offs) + s0)
+        Bs = np.concatenate(Bl) if Bl else np.zeros(0, np.int64)
+        Z0s = np.concatenate(Z0l) if Z0l else np.zeros(0)
+        QZ0s = np.concatenate(QZ0l) if QZ0l else np.zeros(0)
+        OWN = np.concatenate(OWNl) if OWNl else np.zeros(0, np.int64)
+        if len(Bs):
             # one resting on k: it may carry k instead when its soffit is within the contact tolerance of k's or
             # lower (which frames into which is not drawn) and it bears on something besides k
-            keep = np.ones(len(idx), bool)
-            ub = np.unique(B[idx])
+            keep = np.ones(len(Bs), bool)
+            ub = np.unique(Bs)
             other, hang = {}, {}
             for b in ub:
                 b = int(b)
@@ -3167,14 +3181,14 @@ def _touch_takedown(td: Takedown, cfg, ks: set, groups: dict) -> Takedown:
                     hang[b] = [p for p in range(M.n) if p not in (b, k) and M.structural[p] and np.any(target[p] == b)
                                and np.any((target[p] == GROUND) | ((target[p] >= 0) & ~np.isin(target[p], [b, k])
                                                                    & g[np.clip(target[p], 0, None)]))]
-            for n_, i_ in enumerate(idx):
-                b = int(B[i_])
+            for n_ in range(len(Bs)):
+                b = int(Bs[n_])
                 if hang.get(b):
                     continue
-                if np.any(target[b] == k) and (M.Z0[kk[i_]] > qz0[qq[i_]] + tol_c or not other[b]):
+                if np.any(target[b] == k) and (Z0s[n_] > QZ0s[n_] + tol_c or not other[b]):
                     keep[n_] = False
-            idx = idx[keep]
-            for b in {int(x) for x in B[idx]} & set(hang):
+            Bs, OWN = Bs[keep], OWN[keep]
+            for b in {int(x) for x in Bs} & set(hang):
                 for p in hang[b]:
                     # b hangs from p; p no longer rests on b, nor on k, which now hangs from it through b
                     on = target[p] == b
@@ -3183,10 +3197,9 @@ def _touch_takedown(td: Takedown, cfg, ks: set, groups: dict) -> Takedown:
                     off = ~on & (target[p] != k)
                     cell[p], target[p] = cell[p][off], target[p][off]
                 hung[b] = [M.ids[p] for p in hang[b]]
-        if not len(idx):
+        if not len(Bs):
             continue
-        own_i = qq[idx] // len(offs)
-        newc, newt = c[own_i], B[idx].astype(np.int64)
+        newc, newt = c[OWN], Bs.astype(np.int64)
         _, first = np.unique(newc, return_index=True)
         newc, newt = newc[first], newt[first]
         cell[k] = np.concatenate([cell[k], newc])
@@ -3346,13 +3359,27 @@ def _favourable_readings(td: Takedown, cfg, only: set) -> dict:
 
 
 def _row_fails(M: _Model, r: dict, win: float) -> bool:
-    """Whether span row r fails in bending or one-way shear (robust utilisation over 1)."""
+    """Whether a stored reading row r (_reading_row) fails in bending or one-way shear (robust utilisation over 1)."""
+    return any(r["rob"].get(key, 0.0) > 1.0 for key in ("mutil", "vutil"))
+
+
+READ_KEYS = ("mutil", "vutil", "mutil_ub", "vutil_ub")
+
+
+def _reading_row(M: _Model, r: dict, win: float, full: bool) -> dict:
+    """What later steps read from a favourable reading's span row: the robust value of each strength utilisation
+    ("rob") and the punching list; `full` keeps the whole row too (the as-drawn reading, which _touch_reason reads).
+    The whole rows hold several per-cell arrays each: kept for every reading of every failing element they exhaust
+    the memory on a large plate."""
     jj, ii = r["sp"]["jx"][r["susp"]], r["sp"]["ix"][r["susp"]]
-    for key in ("mutil", "vutil"):
+    rob = {}
+    for key in READ_KEYS:
         u = r.get(key)
-        if u is not None and len(u) and len(u) == len(jj) and _robust(np.asarray(u, float), jj, ii, M.step, win) > 1.0:
-            return True
-    return False
+        if u is not None and len(u) and len(u) == len(jj):
+            rob[key] = _robust(np.asarray(u, float), jj, ii, M.step, win)
+    if full:
+        return dict(r, rob=rob)
+    return {"k": r["k"], "rob": rob, "punch": r.get("punch")}
 
 
 def _read_one(td: Takedown, cfg, only: set, name: str, tdr: Takedown, frac: dict, fwhy: dict, reads: dict,
@@ -3371,11 +3398,14 @@ def _read_one(td: Takedown, cfg, only: set, name: str, tdr: Takedown, frac: dict
     else:
         c = _certain_loads(tdr)
         full, cert = (tdr.received, getattr(tdr, "_recv_pp", None)), (c["received"], c["recv_pp"])
+    win = float(cfg.get("robust_window_m", 1.0))
     for key, ld in (("full", full), ("cert", cert)):
         rr = _span_variant(tdr, cfg, only, frac=frac, received=ld, fav=True)
         for k, r in rr.items():
             if k in only:
-                reads.setdefault(k, {"full": [], "cert": [], "why": {}})[key].append((name, r))
+                row = _reading_row(M, r, win, full=(key == "full" and name == "as drawn"))
+                reads.setdefault(k, {"full": [], "cert": [], "why": {}})[key].append((name, row))
+        del rr
     for k in only:
         if k in reads:
             w = set(tdr._why.get(k, set())) | set(fwhy.get(k, []))
@@ -3739,12 +3769,7 @@ def _check_spans(td: Takedown, sub, site, cfg) -> list:
 
     def read_vals(k, which, key):
         """[(robust value, reading name, row)] of element k's favourable readings."""
-        out_ = []
-        for nm, rr in (reads.get(k) or {}).get(which, []):
-            uu = uvec(rr, key)
-            if uu is not None and len(uu) == int(rr["susp"].sum()):
-                out_.append((rob(rr, uu, None), nm, rr))
-        return out_
+        return [(rr["rob"][key], nm, rr) for nm, rr in (reads.get(k) or {}).get(which, []) if key in rr["rob"]]
 
     def stats(key, blk_key=None, touch=False, readings=True):
         items = []
