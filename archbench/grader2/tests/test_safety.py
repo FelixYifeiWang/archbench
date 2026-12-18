@@ -60,7 +60,8 @@ def test_strength_rejects_only_at_twice_the_limit(ratio, verdict):
     bend = ls("Bending strength of floors and roofs", score=0.9, passed=False, ratio=ratio)
     s, rv, _, cats = graded([ls("Load path to the ground"), bend, code(), brief()])
     assert rv["verdict"] == verdict and rv["passed"] == (verdict != "rejected")
-    assert cats["life-safety"] == 0.5                      # a failure counts 0 in the score either way
+    # grader 5.2: at the gross factor the failure blocks and gates the whole category; below it, a condition
+    assert cats["life-safety"] == (0.0 if verdict == "rejected" else 0.5)
     assert (s["blocking_failures"] == [bend.name]) == (verdict == "rejected")
     if ratio is not None:
         text = next(c["text"] for c in rv["comments"] if c["clause"] == bend.name)
@@ -286,4 +287,83 @@ def test_missing_deliverables_are_graded_under_the_same_rules(tmp_path):
     site = Site.load(TASKS / "meadow-villa" / "site.json")
     report = run.grade(TABLE, site, tmp_path)
     assert (report["gate"]["passed"], report["score"]) == (False, 0.0)
-    assert (report["grader_version"], report["rules"]) == ("5.1", "test-rules")
+    assert (report["grader_version"], report["rules"]) == ("5.2", "test-rules")
+
+
+# ---- grader 5.2: category gates (WatchYourSTEP's category-level gating, ALE's gate-and-score)
+
+def test_a_blocking_life_safety_failure_zeroes_life_safety_and_nothing_else():
+    cs = [ls("Load path to the ground"), ls("Guards at drops", group="walk", score=0.0),
+          ls("Columns and walls in compression"), ls("Floors above the flood"),
+          code(), code("Stairs", "walk", score=0.0), brief(0.8)]
+    _, rv, score, cats = graded(cs)
+    assert rv["verdict"] == "rejected"
+    assert cats == {"life-safety": 0.0, "code": 0.5, "brief": 0.8, "drawings": None}
+    assert score == pytest.approx((0.4 * 0 + 0.2 * 0.5 + 0.3 * 0.8) / 0.9)
+
+
+def test_a_blocking_code_failure_zeroes_code_and_nothing_else():
+    cs = [ls("Load path to the ground"), code(score=0.0), code("Stairs", "walk"), brief(0.8)]
+    _, rv, _, cats = graded(cs)
+    assert rv["verdict"] == "rejected" and cats["code"] == 0.0 and cats["life-safety"] == 1.0
+
+
+def test_a_condition_keeps_its_category_s_partial_credit():
+    cs = [ls("Load path to the ground"), ls("Bending strength of floors and roofs", score=0.9, passed=False, ratio=1.5),
+          code(), code("Stairs", "walk", score=0.0), brief(0.8)]
+    _, rv, _, cats = graded(cs)
+    assert rv["verdict"] == "conditions" and cats["life-safety"] == 0.5 and cats["code"] == 0.5
+
+
+def test_a_check_failed_as_incomplete_gates_its_category():
+    nv = ls("escape windows", group="light", score=0.0, detail="not verified: BED1 not drawn (no room polygon)")
+    _, rv, _, cats = graded([ls("Load path to the ground"), nv, code(), brief()])
+    assert rv["verdict"] == "rejected" and cats["life-safety"] == 0.0
+
+
+def test_brief_and_drawings_keep_partial_credit_when_a_category_is_gated():
+    draw = Check("Plan geometry", "drawings", 0.6, "", source="contract", severity="drawings")
+    cs = [ls("Load path to the ground", score=0.0), code(score=0.0), brief(0.7), draw]
+    _, _, score, cats = graded(cs)
+    assert cats == {"life-safety": 0.0, "code": 0.0, "brief": 0.7, "drawings": 0.6}
+    assert score == pytest.approx(0.3 * 0.7 + 0.1 * 0.6)
+
+
+def test_a_gated_category_is_not_charged_twice():
+    one = [ls("Load path to the ground", score=0.0), ls("Floors above the flood"), code(), brief()]
+    many = [ls("Load path to the ground", score=0.0), ls("Floors above the flood", score=0.0),
+            ls("Guards at drops", group="walk", score=0.0), ls("Wind overturning and sliding", score=0.0), code(),
+            brief()]
+    s1, s2 = graded(one)[2], graded(many)[2]
+    assert s1 == s2                                       # the gate replaces the per-check deductions in its category
+    assert run.category_gates(many) == {"life-safety": ["Load path to the ground", "Floors above the flood",
+                                                        "Guards at drops"], "code": []}
+
+
+def test_the_ungated_share_is_kept_for_the_report():
+    cs = [ls("Load path to the ground", score=0.0), ls("Floors above the flood"), ls("Guards at drops", group="walk"),
+          ls("Columns and walls in compression"), code(), brief()]
+    graded(cs)
+    _, cats, _ = run.checklist_score(cs, gate=False)
+    assert cats["life-safety"] == 0.75 and run.checklist_score(cs)[1]["life-safety"] == 0.0
+
+
+def test_a_blocking_check_the_grader_could_not_decide_needs_review():
+    nv = ls("Guards at drops", group="walk", score=0.0, outcome="NOT_VERIFIED",
+            detail="not verified: the edge lies within the 0.15 m tolerance band")
+    sc = ls("glazing ratio", group="light", score=0.0, detail="not verified: no room polygons to measure")
+    cs = [ls("Load path to the ground"), nv, code(), sc, brief()]
+    s, rv, _, cats = graded(cs)
+    assert nv.outcome == "NOT_VERIFIED" and nv.admission.get("needs_review") is True
+    assert "needs_review" not in sc.admission                      # a condition left undecided is only not verified
+    assert rv["verdict"] == "approved" and rv["passed"]            # never blocks, never gates
+    assert rv["needs_review"] == 1 and rv["not_verified"] == 2 and cats["life-safety"] == 1.0
+    assert s["needs_review"] == [{"check": nv.name, "reason": "the edge lies within the 0.15 m tolerance band"}]
+    kinds = {c["clause"]: c["severity"] for c in rv["comments"]}
+    assert kinds[nv.name] == "needs review" and kinds[sc.name] == "not verified"
+
+
+def test_a_blocking_check_failed_as_incomplete_does_not_need_review():
+    nv = ls("escape windows", group="light", score=0.0, detail="not verified: BED1 not drawn (no room polygon)")
+    s, rv, _, _ = graded([nv, code(), brief()])
+    assert rv["needs_review"] == 0 and s["needs_review"] == [] and "needs_review" not in nv.admission

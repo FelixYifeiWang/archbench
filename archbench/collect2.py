@@ -98,8 +98,9 @@ def _trim_review(rv: dict | None) -> dict | None:
     """The plan-review verdict and its comments (grader v3), short enough for the page."""
     if not isinstance(rv, dict) or not rv.get("verdict"):
         return None
-    keep = ("verdict", "passed", "blocking_failed", "conditions", "not_verified", "life_safety_failed", "code_failed",
-            "life_safety_not_verified", "categories", "quality", "regulations_passed", "brief", "drawings")
+    keep = ("verdict", "passed", "blocking_failed", "conditions", "not_verified", "needs_review", "life_safety_failed",
+            "code_failed", "life_safety_not_verified", "categories", "categories_ungated", "gated", "quality",
+            "regulations_passed", "brief", "drawings")
     out = {k: rv.get(k) for k in keep if k in rv}
     out["comments"] = [{k: (c.get(k) or "")[:CHECK_DETAIL_CHARS] if k == "text" else c.get(k)
                         for k in ("severity", "category", "group", "clause", "source", "text")}

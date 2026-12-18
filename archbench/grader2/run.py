@@ -26,6 +26,13 @@ Grader v5.0 (rule review 2026-12-12, web2/evaluation-rules.json), when the task 
 - Verdict: "rejected" if any blocking failure, else "conditions" if any check fails, else "approved". Pass =
   approved or conditions. There is no cap on the number of conditions.
 - NOT_VERIFIED (the module could not decide) and NOT_APPLICABLE never block and are left out of the score.
+
+Grader 5.2, category gates (WatchYourSTEP's category-level gating, Agents' Last Exam's gate-and-score):
+- A blocking failure (safety.blocks: a block check that fails, a block-gross one at its gross factor, or either failed
+  as incomplete) sets its whole category, life-safety or code, to 0. The verdict rules are unchanged; the gate takes
+  the place of the check's own 0 in its category's share, so the failure is not charged twice, and it never reaches
+  another category. Brief and drawings keep their partial credit; conditions count as before.
+- A blocking check the grader could not decide is "needs review": never blocks, left out of the score, listed apart.
 """
 from __future__ import annotations
 
@@ -99,6 +106,7 @@ from .safety import LIFE_SAFETY, SEVERITIES as SAFETY_SEVERITIES  # noqa: E402
 from . import safety as safety_gate  # noqa: E402
 BANDS = {"rejected": (0.0, 0.3), "conditions": (0.3, 0.3), "approved": (0.6, 0.4)}   # v3.0, kept for reference
 CATEGORY_WEIGHTS = {"life-safety": 0.40, "code": 0.20, "brief": 0.30, "drawings": 0.10}
+GATED = ("life-safety", "code")   # grader 5.2: a blocking failure sets the whole category to 0
 
 
 def severity(c: Check) -> str:
@@ -131,15 +139,17 @@ def passed(c: Check) -> bool:
 def review_v5(checks: list) -> dict:
     """Verdict and comments under grader v5.0 (safety.py decisions): only a blocking failure rejects."""
     comments = []
-    n = {"blocking": 0, "conditions": 0, "not_verified": 0}
+    n = {"blocking": 0, "conditions": 0, "not_verified": 0, "needs_review": 0}
     failed = {"life-safety": 0, "code": 0}
     for c in checks:
         sev = severity(c)
         if c.disposition in safety_gate.DECISIONS:
             if sev == "not-verified":
                 n["not_verified"] += 1
-                comments.append({"severity": "not verified", "group": c.group, "clause": c.name, "source": c.source,
-                                 "text": c.detail[:300]})
+                review_it = bool((c.admission or {}).get("needs_review"))
+                n["needs_review"] += review_it
+                comments.append({"severity": "needs review" if review_it else "not verified", "group": c.group,
+                                 "clause": c.name, "source": c.source, "text": c.detail[:300]})
             elif sev in failed and not passed(c):
                 failed[sev] += 1
                 kind = "blocking" if safety_gate.blocks(c) else "condition"
@@ -162,11 +172,11 @@ def review_v5(checks: list) -> dict:
         elif sev == "brief" and clamp01(c.score) < 0.7:
             comments.append({"severity": "brief", "group": c.group, "clause": c.name, "source": c.source,
                              "text": c.detail[:300]})
-    order = {"blocking": 0, "condition": 1, "not verified": 2, "note": 3, "brief": 4}
+    order = {"blocking": 0, "condition": 1, "needs review": 2, "not verified": 3, "note": 4, "brief": 5}
     comments.sort(key=lambda d: (order[d["severity"]], d.get("category") != "life-safety"))
     verdict = "rejected" if n["blocking"] else "conditions" if n["conditions"] else "approved"
     return {"verdict": verdict, "passed": verdict != "rejected", "blocking_failed": n["blocking"],
-            "conditions": n["conditions"], "not_verified": n["not_verified"],
+            "conditions": n["conditions"], "not_verified": n["not_verified"], "needs_review": n["needs_review"],
             "life_safety_failed": failed["life-safety"], "code_failed": failed["code"], "comments": comments}
 
 
@@ -214,14 +224,22 @@ def review(checks: list, max_conditions: int = 3) -> dict:
             "life_safety_not_verified": n_unverified, "comments": comments}
 
 
-def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS) -> tuple[float, dict, dict]:
+def category_gates(checks: list) -> dict[str, list[str]]:
+    """Grader 5.2: the blocking failures in each gated category (life-safety, code), in check order."""
+    return {cat: [c.name for c in checks if severity(c) == cat and safety_gate.blocks(c)] for cat in GATED}
+
+
+def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS, gate: bool = True) -> tuple[float, dict, dict]:
     """The weighted checklist: (score, category means, category weights used). Life-safety and code checks
     count 1 or 0 (passed or not); brief and drawings checks keep their own score; inconclusive, honesty and
-    info checks are left out. A category with no checks drops out and the others are renormalised."""
+    info checks are left out. A category with no checks drops out and the others are renormalised.
+    With `gate` (grader 5.2), a blocking failure sets its category, life-safety or code, to 0."""
     sev = {id(c): severity(c) for c in checks}
 
     def share(cat):
         cs = [c for c in checks if sev[id(c)] == cat]
+        if gate and cat in GATED and any(safety_gate.blocks(c) for c in cs):
+            return 0.0
         w = sum(c.weight for c in cs)
         return sum(c.weight for c in cs if passed(c)) / w if w > 0 else None
 
@@ -314,6 +332,8 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
     cw = dict(CATEGORY_WEIGHTS, **(scoring.get("category_weights") or {}))
     checklist, cats, used_c = checklist_score(checks, cw)
     v31 = min(cap, checklist)
+    raw_cats = checklist_score(checks, cw, gate=False)[1]
+    gates = {k: v for k, v in category_gates(checks).items() if v} if v5 else {}
 
     # v3.0 banded score, for comparison only
     reg = [c for c in checks if sev[id(c)] in ("life-safety", "code")]
@@ -327,6 +347,8 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
 
     rv.update(quality=round(q, 4), regulations_passed=round(comp_share, 4),
               categories={k: None if v is None else round(v, 4) for k, v in cats.items()},
+              categories_ungated={k: None if v is None else round(v, 4) for k, v in raw_cats.items()},
+              gated=gates,
               brief=None if brief is None else round(brief, 4), drawings=None if draw is None else round(draw, 4))
     report.update(
         score=round(v31, 4),

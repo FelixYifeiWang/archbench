@@ -31,6 +31,11 @@ One exception, incomplete evidence: a blocking check that cannot decide because 
 contract asks for (a design.json entry and type for every model node, a material for every element, an A-ROOM polygon
 for every space, the space built in the model) is a failure of the design, not an uncertainty of the grader. It is
 FAIL and blocks (block-gross included), with the reason in admission["incomplete"].
+
+Grader 5.2: a blocking check (block or block-gross) that the grader itself could not decide is marked needs review
+(admission["needs_review"]): it still never blocks and is left out of the score, but the report lists it apart from
+the conditions left undecided, for a reviewer to settle. A blocking failure also gates its whole score category
+(run.checklist_score).
 """
 from __future__ import annotations
 
@@ -137,7 +142,7 @@ def version(spec: dict) -> str:
     t = table_of(spec)
     if t is None:
         return "3.1"
-    return "5.1" if any("decision" in r for r in t) else "4.0"   # 5.1: honesty claims read every allowed way
+    return "5.2" if any("decision" in r for r in t) else "4.0"   # 5.1: honesty readings; 5.2: category gates
 
 
 def blocks(c: Check) -> bool:
@@ -196,6 +201,8 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
         elif raw == "NOT_VERIFIED":
             c.severity, c.passed = "not-verified", None
             c.admission["not_verified"] = _reason(c)
+            if decision in ("block", "block-gross"):
+                c.admission["needs_review"] = True
         else:
             c.severity, c.passed = cat, raw == "PASS"
         rows.append(c)
@@ -212,6 +219,8 @@ def apply(checks: list, spec: dict, base_severity, n_spaces: int) -> dict | None
                        if (c.admission or {}).get("incomplete")],
         "not_verified": [{"check": c.name, "reason": c.admission.get("not_verified", "")}
                          for c in live if c.outcome == "NOT_VERIFIED"],
+        "needs_review": [{"check": c.name, "reason": c.admission.get("not_verified", "")}
+                         for c in live if c.outcome == "NOT_VERIFIED" and c.admission.get("needs_review")],
         "dropped": [{"check": c.name, "outcome": c.outcome, "reason": c.admission.get("reason", "")}
                     for c in rows if c.disposition == "drop"],
     }
