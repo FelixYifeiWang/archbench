@@ -90,7 +90,7 @@ def _trim_checks(report: dict) -> list[dict]:
                     **({"ratio": c["ratio"]} if isinstance(c.get("ratio"), (int, float)) else {}),
                     **({"admission": {k: str(adm[k])[:240] for k in (
                         "told", "measured", "serious", "threshold", "reason", "not_verified", "incomplete", "gross_factor",
-                        "source", "clause", "diagnostic") if adm.get(k) not in (None, "")}} if adm else {})})
+                        "source", "clause", "diagnostic", "needs_review") if adm.get(k) not in (None, "")}} if adm else {})})
     return out
 
 

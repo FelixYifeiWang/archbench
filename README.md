@@ -11,11 +11,14 @@ measures the geometry and simulates people, cars, light and loads on it.
 
 Two results per design, in the manner of Agents' Last Exam:
 
-- **Pass**: the permit is granted. No life-safety check fails, and at most 3 code checks fail
-  (approved, or approved with conditions). Models are ranked by their pass rate.
+- **Pass**: the permit is granted (approved, or approved with conditions): no blocking check fails. A check
+  blocks only if the model was told the rule, the grader measures it exactly, and failing it is serious; other
+  failures are conditions. Models are ranked by their pass rate.
 - **Score, 0 to 100**: a weighted checklist. Life-safety 40, code 20, the client's brief 30, drawings 10.
   Life-safety and code checks count as passed or failed; brief and drawing checks keep partial credit.
   Checks the grader could not settle (inconclusive) are left out.
+  - Category gates (grader 5.2): a failed blocking check sets its whole category, life-safety or code, to 0;
+    the brief and drawings keep partial credit. A blocking check the grader cannot decide is marked needs review.
   - A design whose own claims (areas, footprint, height, weight, build-ups) disagree with what is measured,
     under every reading the delivery contract allows, is capped at 50. Claims it cannot measure are left out.
   - A design missing its model or plans scores 0.

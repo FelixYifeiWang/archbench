@@ -1,15 +1,17 @@
 {
  "id": "review-2026-12-12",
- "status": "Implemented in grader v5.0; every published result regraded under it",
+ "status": "Implemented in grader v5.2 (permit rules of v5.0, honesty readings of v5.1, category gates of v5.2); every published result regraded under it",
  "results_regraded": true,
- "grader_version": "5.0",
+ "grader_version": "5.2",
  "implementation": {
   "regulatory_review": "archbench/grader2/safety.py with tasks-v2/<project>/spec/safety.yaml",
   "drawings": "archbench/grader2/drawings.py",
   "previous_results": {
+   "5.1": "https://felixyifeiwang.github.io/archbench/v5.1/",
    "4.0": "https://felixyifeiwang.github.io/archbench/v4.0/",
    "3.1": "https://felixyifeiwang.github.io/archbench/v3.1/"
-  }
+  },
+  "scoring": "archbench/grader2/run.py (checklist_score, category_gates)"
  },
  "scope": "Which life-safety and code checks can refuse the permit, and how failures, unverified and inapplicable checks count. Drawing metrics (updated-metrics-2026-12-11), brief metrics and category weights are unchanged.",
  "category_weights": {
@@ -17,6 +19,23 @@
   "code": 0.2,
   "brief": 0.3,
   "drawings": 0.1
+ },
+ "category_gates": {
+  "since": "5.2",
+  "basis": "WatchYourSTEP category-level gating; Agents' Last Exam gate-and-score",
+  "rule": "A failed blocking check (decision block; block-gross at or over its gross factor; either failed as incomplete) sets its whole category, life-safety or code, to 0.",
+  "gated_categories": [
+   "life-safety",
+   "code"
+  ],
+  "partial_credit": [
+   "brief",
+   "drawings"
+  ],
+  "no_double_charge": "The gate replaces the blocking check's own 0 in its category's share; it never reaches another category. Conditions (failed non-blocking checks) count as before.",
+  "verdicts": "Unchanged: the gate changes the score only.",
+  "needs_review": "A block or block-gross check the grader could not decide (NOT_VERIFIED, not incomplete) is marked needs review: it never blocks, is left out of the score, and is listed apart for a reviewer.",
+  "report_fields": "review.categories (gated), review.categories_ungated, review.gated (the gating checks by category), review.needs_review"
  },
  "regulatory_review": {
   "id": "review-2026-12-12",
