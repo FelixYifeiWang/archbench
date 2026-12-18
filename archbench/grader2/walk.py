@@ -1289,6 +1289,25 @@ def _built_inside(nav, poly) -> bool:
     return bool(nav.hit_any_elem[col[inside]].any())
 
 
+BUILT = "built"
+
+
+def built_verdicts(nav) -> dict:
+    """Each space: "built", "not drawn (no room polygon)" or "nothing built inside its polygon". An open space
+    (terrace, courtyard, balcony, roof garden), a stair or a ramp needs nothing built; any other space needs some
+    element over or under its polygon (the terrain does not count). Lenient on purpose: a floor at the wrong height
+    still counts as built. run.completeness reads it from sub.space_built."""
+    out = {}
+    for s, sp in nav.sub.spaces.items():
+        if sp.polygon is None or sp.polygon.is_empty:
+            out[s] = "not drawn (no room polygon)"
+        elif sp.type in OPEN_TYPES or sp.type in ("stair", "ramp") or _built_inside(nav, sp.polygon):
+            out[s] = BUILT
+        else:
+            out[s] = "nothing built inside its polygon"
+    return out
+
+
 def _high_step(cfg) -> float:
     return float(cfg["max_step"]) + float(cfg.get("lenient_step", 0.0))
 
@@ -2794,6 +2813,10 @@ def run(sub, site, spec) -> list:
     except Exception as exc:
         return [_nv(REACH_NAME, (w.get("reach") or {}).get("source", "regulations B"),
                     f"the navigation graph raised {type(exc).__name__}: {exc}"[:300])]
+    try:   # grader 5.3: which spaces are built, for run.completeness
+        sub.space_built = built_verdicts(nav)
+    except Exception:
+        sub.space_built = None
     out = []
     for name, fn in CHECKS:
         try:

@@ -76,6 +76,10 @@ def _infra(exc_type: str | None, stop_reason: str | None, exc_text: str = "") ->
     return NAMED_INFRA.get(exc_type, f"error:{exc_type}")
 
 
+ADMISSION_KEPT = ("told", "measured", "serious", "threshold", "reason", "not_verified", "incomplete", "gross_factor",
+                  "source", "clause", "diagnostic", "needs_review")
+
+
 def _trim_checks(report: dict) -> list[dict]:
     out = []
     for c in report.get("checks", []):
@@ -88,9 +92,8 @@ def _trim_checks(report: dict) -> list[dict]:
                     **({"outcome": c["outcome"]} if c.get("outcome") else {}),
                     **({"disposition": c["disposition"]} if c.get("disposition") else {}),
                     **({"ratio": c["ratio"]} if isinstance(c.get("ratio"), (int, float)) else {}),
-                    **({"admission": {k: str(adm[k])[:240] for k in (
-                        "told", "measured", "serious", "threshold", "reason", "not_verified", "incomplete", "gross_factor",
-                        "source", "clause", "diagnostic", "needs_review") if adm.get(k) not in (None, "")}} if adm else {})})
+                    **({"admission": {k: str(adm[k])[:240] for k in ADMISSION_KEPT
+                                      if adm.get(k) not in (None, "")}} if adm else {})})
     return out
 
 
@@ -99,8 +102,8 @@ def _trim_review(rv: dict | None) -> dict | None:
     if not isinstance(rv, dict) or not rv.get("verdict"):
         return None
     keep = ("verdict", "passed", "blocking_failed", "conditions", "not_verified", "needs_review", "life_safety_failed",
-            "code_failed", "life_safety_not_verified", "categories", "categories_ungated", "gated", "quality",
-            "regulations_passed", "brief", "drawings")
+            "code_failed", "life_safety_not_verified", "categories", "categories_ungated", "gated", "completeness",
+            "quality", "regulations_passed", "brief", "drawings")
     out = {k: rv.get(k) for k in keep if k in rv}
     out["comments"] = [{k: (c.get(k) or "")[:CHECK_DETAIL_CHARS] if k == "text" else c.get(k)
                         for k in ("severity", "category", "group", "clause", "source", "text")}

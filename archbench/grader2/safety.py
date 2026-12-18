@@ -142,7 +142,7 @@ def version(spec: dict) -> str:
     t = table_of(spec)
     if t is None:
         return "3.1"
-    return "5.2" if any("decision" in r for r in t) else "4.0"   # 5.1: honesty readings; 5.2: category gates
+    return "5.3" if any("decision" in r for r in t) else "4.0"   # 5.1 honesty readings, 5.2 gates, 5.3 completeness
 
 
 def blocks(c: Check) -> bool:

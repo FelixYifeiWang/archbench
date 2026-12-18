@@ -33,6 +33,11 @@ Grader 5.2, category gates (WatchYourSTEP's category-level gating, Agents' Last 
   the place of the check's own 0 in its category's share, so the failure is not charged twice, and it never reaches
   another category. Brief and drawings keep their partial credit; conditions count as before.
 - A blocking check the grader could not decide is "needs review": never blocks, left out of the score, listed apart.
+
+Grader 5.3, completeness: life-safety and code are each multiplied by the share of the brief's required spaces that
+are built (completeness: matched in design.json, drawn as a room polygon, and some element over or under it), so a
+design cannot keep that credit by building less: checks pass trivially on what is not there. The brief and drawings
+are not scaled. Unknown completeness (no requirement list, or a module could not run) scales nothing.
 """
 from __future__ import annotations
 
@@ -224,16 +229,48 @@ def review(checks: list, max_conditions: int = 3) -> dict:
             "life_safety_not_verified": n_unverified, "comments": comments}
 
 
+def completeness(sub) -> tuple[float | None, str]:
+    """Grader 5.3: (share of the brief's required spaces that are built, detail), from program.required_record
+    (sub.program_required) and walk.built_verdicts (sub.space_built); (None, why) when either is missing. Each
+    requirement counts at most its own number; a fixture counts as found."""
+    req, built = getattr(sub, "program_required", None), getattr(sub, "space_built", None)
+    if not req or built is None:
+        return None, "unknown: no requirement list or no built-space record"
+    need = got = 0.0
+    short = []
+    for r in req:
+        n = float(r["count"])
+        if r["kind"] == "fixture":
+            have = min(n, float(r.get("fixtures", 0)))
+        else:
+            ok = [s for s in r.get("spaces", []) if built.get(s) == "built"]
+            if r.get("count_by") == "occupants":
+                have = min(n, sum(float(r["occupants"].get(s, 1.0)) for s in ok))
+            else:
+                have = min(n, float(len(ok)))
+        need += n
+        got += have
+        if have < n:
+            gone = [f"{s}: {built.get(s, 'unknown')}" for s in r.get("spaces", []) if built.get(s) != "built"]
+            short.append(f"{r['label']} {have:g}/{n:g}" + (f" ({'; '.join(gone[:4])})" if gone else ""))
+    if need <= 0:
+        return None, "unknown: the brief requires no spaces"
+    detail = f"{got:g}/{need:g} required spaces of the brief built" + ("; short: " + "; ".join(short) if short else "")
+    return got / need, detail
+
+
 def category_gates(checks: list) -> dict[str, list[str]]:
     """Grader 5.2: the blocking failures in each gated category (life-safety, code), in check order."""
     return {cat: [c.name for c in checks if severity(c) == cat and safety_gate.blocks(c)] for cat in GATED}
 
 
-def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS, gate: bool = True) -> tuple[float, dict, dict]:
+def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS, gate: bool = True,
+                    completeness: float | None = None) -> tuple[float, dict, dict]:
     """The weighted checklist: (score, category means, category weights used). Life-safety and code checks
     count 1 or 0 (passed or not); brief and drawings checks keep their own score; inconclusive, honesty and
     info checks are left out. A category with no checks drops out and the others are renormalised.
-    With `gate` (grader 5.2), a blocking failure sets its category, life-safety or code, to 0."""
+    With `gate` (grader 5.2), a blocking failure sets its category, life-safety or code, to 0. With `completeness`
+    (grader 5.3, 0..1), life-safety and code are multiplied by it."""
     sev = {id(c): severity(c) for c in checks}
 
     def share(cat):
@@ -243,7 +280,11 @@ def checklist_score(checks: list, weights: dict = CATEGORY_WEIGHTS, gate: bool =
         w = sum(c.weight for c in cs)
         return sum(c.weight for c in cs if passed(c)) / w if w > 0 else None
 
-    cats = {"life-safety": share("life-safety"), "code": share("code"),
+    def scaled(cat):
+        v = share(cat)
+        return v if v is None or completeness is None else v * clamp01(completeness)
+
+    cats = {"life-safety": scaled("life-safety"), "code": scaled("code"),
             "brief": _mean([c for c in checks if sev[id(c)] == "brief"]),
             "drawings": _mean([c for c in checks if sev[id(c)] == "drawings"])}
     used = {k: w for k, w in weights.items() if cats.get(k) is not None and w > 0}
@@ -292,6 +333,11 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
         for c in checks:
             if c.group in ("consistency", "completeness"):
                 c.severity = "info"
+    # ---- grader 5.3: how much of the brief is built (informative; it scales life-safety and code below)
+    built_share, built_detail = completeness(sub)
+    if built_share is not None:
+        checks.append(Check("required spaces of the brief that are built (informative)", "program", built_share,
+                            built_detail, weight=0.0, source="brief", severity="info"))
     # ---- rule revision 2026-12-11: admit each life-safety requirement for this project (spec safety table)
     safety = safety_gate.apply(checks, spec, severity, len(sub.spaces))
     if safety is not None:
@@ -330,9 +376,10 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
     rv = review_v5(checks) if v5 else review(checks, int(scoring.get("max_conditions", 3)))
     sev = {id(c): severity(c) for c in checks}
     cw = dict(CATEGORY_WEIGHTS, **(scoring.get("category_weights") or {}))
-    checklist, cats, used_c = checklist_score(checks, cw)
+    cf = built_share if v5 else None
+    checklist, cats, used_c = checklist_score(checks, cw, completeness=cf)
     v31 = min(cap, checklist)
-    raw_cats = checklist_score(checks, cw, gate=False)[1]
+    raw_cats = checklist_score(checks, cw, gate=False, completeness=cf)[1]
     gates = {k: v for k, v in category_gates(checks).items() if v} if v5 else {}
 
     # v3.0 banded score, for comparison only
@@ -349,6 +396,7 @@ def grade(spec: dict, site, out_dir: Path, style: dict | None = None, modules=MO
               categories={k: None if v is None else round(v, 4) for k, v in cats.items()},
               categories_ungated={k: None if v is None else round(v, 4) for k, v in raw_cats.items()},
               gated=gates,
+              completeness=None if cf is None else round(cf, 4),
               brief=None if brief is None else round(brief, 4), drawings=None if draw is None else round(draw, 4))
     report.update(
         score=round(v31, 4),

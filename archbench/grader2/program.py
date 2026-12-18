@@ -579,6 +579,26 @@ def run(sub, site, spec) -> list:
         except Exception as exc:   # the check could not decide: never a FAIL
             out.append(Check(name, group, 0.0, f"not verified: check raised {type(exc).__name__}: {exc}"[:400],
                              passed=None, outcome="NOT_VERIFIED"))
+    try:   # grader 5.3: the brief's required spaces and what design.json offers for each, for run.completeness
+        sub.program_required = required_record(ctx)
+    except Exception:
+        sub.program_required = None
+    return out
+
+
+def required_record(ctx: Ctx) -> list:
+    """Each requirement of spec.program.required with the design.json spaces matched to it (as check_required counts
+    them) or, for a fixture, how many were found. The walk module later says which of those spaces are built."""
+    out = []
+    for r in ctx.reqs:
+        rec = {"key": r.key, "label": r.label, "count": r.count, "kind": r.kind, "count_by": r.count_by}
+        if r.kind == "fixture":
+            rec["fixtures"] = len(ctx.fixtures(r))
+        else:
+            sids = list(ctx.match.get(r.key, []))
+            rec["spaces"] = sids
+            rec["occupants"] = {s: _occupants(ctx.sub.spaces[s]) for s in sids}
+        out.append(rec)
     return out
 
 

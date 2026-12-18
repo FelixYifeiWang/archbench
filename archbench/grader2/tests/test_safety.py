@@ -287,7 +287,7 @@ def test_missing_deliverables_are_graded_under_the_same_rules(tmp_path):
     site = Site.load(TASKS / "meadow-villa" / "site.json")
     report = run.grade(TABLE, site, tmp_path)
     assert (report["gate"]["passed"], report["score"]) == (False, 0.0)
-    assert (report["grader_version"], report["rules"]) == ("5.2", "test-rules")
+    assert (report["grader_version"], report["rules"]) == ("5.3", "test-rules")
 
 
 # ---- grader 5.2: category gates (WatchYourSTEP's category-level gating, ALE's gate-and-score)
@@ -367,3 +367,63 @@ def test_a_blocking_check_failed_as_incomplete_does_not_need_review():
     nv = ls("escape windows", group="light", score=0.0, detail="not verified: BED1 not drawn (no room polygon)")
     s, rv, _, _ = graded([nv, code(), brief()])
     assert rv["needs_review"] == 0 and s["needs_review"] == [] and "needs_review" not in nv.admission
+
+
+# ---- grader 5.3: completeness (a design cannot keep its life-safety and code credit by building less)
+
+def _sub(required, built):
+    from types import SimpleNamespace
+    return SimpleNamespace(program_required=required, space_built=built)
+
+
+def _req(key, count=1, spaces=(), kind="space", count_by="rooms", occupants=None, fixtures=0):
+    r = {"key": key, "label": key, "count": count, "kind": kind, "count_by": count_by}
+    if kind == "fixture":
+        r["fixtures"] = fixtures
+    else:
+        r["spaces"] = list(spaces)
+        r["occupants"] = occupants or {s: 1.0 for s in spaces}
+    return r
+
+
+def test_completeness_counts_only_required_spaces_that_are_built():
+    req = [_req("bed", 3, ["B1", "B2", "B3"]), _req("bath", 2, ["T1"]), _req("kitchen", 1, ["K1"])]
+    built = {"B1": "built", "B2": "not drawn (no room polygon)", "B3": "nothing built inside its polygon",
+             "T1": "built", "K1": "built"}
+    share, detail = run.completeness(_sub(req, built))
+    assert share == pytest.approx(3 / 6)                   # B1, T1, K1 of 3 + 2 + 1
+    assert "3/6" in detail and "bed 1/3" in detail and "bath 1/2" in detail
+
+
+def test_completeness_counts_fixtures_and_occupants_and_caps_each_requirement():
+    req = [_req("tank", 1, kind="fixture", fixtures=2),
+           _req("sleep", 4, ["B1", "B2"], count_by="occupants", occupants={"B1": 2.0, "B2": 3.0}),
+           _req("bed", 1, ["B1", "B3"])]
+    built = {"B1": "built", "B2": "built", "B3": "built"}
+    assert run.completeness(_sub(req, built))[0] == pytest.approx(1.0)
+    built["B2"] = "nothing built inside its polygon"
+    assert run.completeness(_sub(req, built))[0] == pytest.approx((1 + 2 + 1) / 6)
+
+
+@pytest.mark.parametrize("required,built", [(None, {"B1": "built"}), ([_req("bed", 1, ["B1"])], None), ([], {})])
+def test_completeness_is_unknown_without_both_records(required, built):
+    assert run.completeness(_sub(required, built))[0] is None
+
+
+def test_completeness_scales_life_safety_and_code_only():
+    draw = Check("Plan geometry", "drawings", 0.6, "", source="contract", severity="drawings")
+    cs = [ls("Load path to the ground"), ls("Floors above the flood"), code(), code("Stairs", "walk", score=0.0),
+          brief(0.7), draw]
+    graded(cs)
+    score, cats, _ = run.checklist_score(cs, completeness=0.25)
+    assert cats == {"life-safety": 0.25, "code": 0.125, "brief": 0.7, "drawings": 0.6}
+    assert score == pytest.approx(0.4 * 0.25 + 0.2 * 0.125 + 0.3 * 0.7 + 0.1 * 0.6)
+    assert run.checklist_score(cs, completeness=None)[1]["life-safety"] == 1.0
+
+
+def test_completeness_leaves_a_gated_category_at_zero():
+    cs = [ls("Load path to the ground", score=0.0), ls("Floors above the flood"), code(), brief()]
+    graded(cs)
+    cats = run.checklist_score(cs, completeness=0.5)[1]
+    assert cats["life-safety"] == 0.0 and cats["code"] == 0.5
+    assert run.checklist_score(cs, gate=False, completeness=0.5)[1]["life-safety"] == 0.25

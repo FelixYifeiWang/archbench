@@ -185,3 +185,12 @@ def test_per_person_bound_ignores_flat_meshes(tmp_path, site):
     b.space("B1", "bedroom", [(0, 0), (10, 0), (10, 8), (0, 8)], draw=False)
     c = _check(P.check_per_person, b.load(tmp_path / "flat", site), site, PP)
     assert c.outcome == NV, c.detail
+
+
+def test_run_records_the_required_spaces_for_completeness(tmp_path, site):
+    sub = _room(tmp_path, site, "bedroom", 4, 5, occupants=2)
+    P.run(sub, site, SPEC)
+    rec = {r["key"]: r for r in sub.program_required}
+    assert rec["bed"] == {"key": "bed", "label": "bedroom", "count": 1, "kind": "space", "count_by": "rooms",
+                          "spaces": ["S1"], "occupants": {"S1": 2.0}}
+    assert rec["bath"]["spaces"] == []

@@ -755,3 +755,14 @@ def test_reach_entrance_046_m_over_the_ground_is_not_verified(tmp_path, site, fo
     r = _reach(h.load(tmp_path, site), site)
     assert r.outcome == "NOT_VERIFIED" and r.passed is not False, r.detail
     assert "0.46 m step" in _nv_why(r, "S01"), r.detail
+
+
+def test_built_verdicts_tell_built_rooms_from_drawn_or_empty_ones(tmp_path, site):
+    h = two_rooms()
+    h.space("S03", "bedroom", "L0", (20, 0, 24, 4))          # drawn on bare ground: nothing built inside it
+    h.space("T01", "terrace", "L0", (20, 6, 24, 9))          # an open space needs nothing built
+    sub = h.load(tmp_path, site)
+    sub.spaces["S02"].polygon = None                         # declared, never drawn
+    walk.run(sub, site, SPEC)
+    assert sub.space_built == {"S01": "built", "S02": "not drawn (no room polygon)",
+                               "S03": "nothing built inside its polygon", "T01": "built"}
