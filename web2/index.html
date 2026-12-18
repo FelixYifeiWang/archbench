@@ -49,7 +49,6 @@ code{font-size:.92em;overflow-wrap:anywhere}
 .intro{padding-top:clamp(22px,3.5vw,40px);padding-bottom:6px}
 .lede{font-size:17px;color:var(--mute);margin:10px 0 0;max-width:64ch}
 .tally{font-size:17px;margin:10px 0 0;max-width:64ch}.tally b{font-weight:700}
-.rules-notice{font-size:15px;margin:16px 0;padding:12px 16px;border-left:3px solid var(--ink);background:var(--soft);max-width:76ch}
 section{padding:clamp(26px,4vw,48px) 0}
 .sh{display:flex;justify-content:space-between;align-items:baseline;gap:6px 24px;flex-wrap:wrap;border-top:2px solid var(--ink);padding-top:12px;margin-bottom:10px}
 .sh p{margin:0;color:var(--mute);font-size:15px}
@@ -185,7 +184,6 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
  <h1>AI models design a house</h1>
  <p class="lede">Each model gets a client's brief, a site survey and the local rules, and delivers the house as a 3D model with plans and sections. A deterministic grader reviews it as a building permit would.</p>
  <p class="tally" id="tally" hidden></p>
- <p class="rules-notice"><b>Score revised, 18 December 2026 (grader v5.3).</b> A failed blocking check now sets its whole category, life-safety or code, to 0, the way WatchYourSTEP gates a category and Agents&#x27; Last Exam gates a score. Both categories also scale with the share of the brief&#x27;s required rooms the design actually builds, so building less cannot keep that credit. The brief and drawings keep their partial credit, and no permit verdict changed. A blocking check the grader cannot decide is marked <b>needs review</b>. The permit rules are those of 12 December (grader v5.0): a check can refuse the permit only if the model was told the rule, the grader measures it exactly, and failing it is serious; other failures are conditions that lower the score. Every design shown here was regraded. <a href="#permit-review">What changed</a> · Earlier results: <a href="https://felixyifeiwang.github.io/archbench/v5.1/">v5.1</a>, <a href="https://felixyifeiwang.github.io/archbench/v4.0/">v4.0</a>, <a href="https://felixyifeiwang.github.io/archbench/v3.1/">v3.1</a>.</p>
 </div>
 
 <section id="board"><div class="wrap">
@@ -286,6 +284,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
  </div></details>
  <details><summary>All trials</summary><div class="scroll"><table id="trials"></table></div></details>
  <details><summary>The delivery contract (appended to every brief)</summary><div class="doc" id="contract"></div></details>
+ <details id="score-changes"><summary>Score changes</summary><div class="doc"><p>Last revised 18 December 2026 (grader v5.3). A failed blocking check now sets its whole category, life-safety or code, to 0, the way WatchYourSTEP gates a category and Agents&#x27; Last Exam gates a score. Both categories also scale with the share of the brief&#x27;s required rooms the design actually builds, so building less cannot keep that credit. The brief and drawings keep their partial credit, and no permit verdict changed. A blocking check the grader cannot decide is marked <b>needs review</b>. The permit rules are those of 12 December (grader v5.0): a check can refuse the permit only if the model was told the rule, the grader measures it exactly, and failing it is serious; other failures are conditions that lower the score. Every design shown here was regraded. <a href="#permit-review">What changed</a> · Earlier results: <a href="https://felixyifeiwang.github.io/archbench/v5.1/">v5.1</a>, <a href="https://felixyifeiwang.github.io/archbench/v4.0/">v4.0</a>, <a href="https://felixyifeiwang.github.io/archbench/v3.1/">v3.1</a>.</p></div></details>
 </div></section>
 
 <dialog id="dlg" aria-labelledby="dtitle">
