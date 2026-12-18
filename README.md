@@ -19,6 +19,8 @@ Two results per design, in the manner of Agents' Last Exam:
   Checks the grader could not settle (inconclusive) are left out.
   - Category gates (grader 5.2): a failed blocking check sets its whole category, life-safety or code, to 0;
     the brief and drawings keep partial credit. A blocking check the grader cannot decide is marked needs review.
+  - Completeness (grader 5.3): life-safety and code are multiplied by the share of the brief's required rooms
+    that are built, so a design cannot keep that credit by building less.
   - A design whose own claims (areas, footprint, height, weight, build-ups) disagree with what is measured,
     under every reading the delivery contract allows, is capped at 50. Claims it cannot measure are left out.
   - A design missing its model or plans scores 0.

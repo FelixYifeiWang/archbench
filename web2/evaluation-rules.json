@@ -1,8 +1,8 @@
 {
  "id": "review-2026-12-12",
- "status": "Implemented in grader v5.2 (permit rules of v5.0, honesty readings of v5.1, category gates of v5.2); every published result regraded under it",
+ "status": "Implemented in grader v5.3 (permit rules of v5.0, honesty readings of v5.1, category gates of v5.2, completeness of v5.3); every published result regraded under it",
  "results_regraded": true,
- "grader_version": "5.2",
+ "grader_version": "5.3",
  "implementation": {
   "regulatory_review": "archbench/grader2/safety.py with tasks-v2/<project>/spec/safety.yaml",
   "drawings": "archbench/grader2/drawings.py",
@@ -11,7 +11,7 @@
    "4.0": "https://felixyifeiwang.github.io/archbench/v4.0/",
    "3.1": "https://felixyifeiwang.github.io/archbench/v3.1/"
   },
-  "scoring": "archbench/grader2/run.py (checklist_score, category_gates)"
+  "scoring": "archbench/grader2/run.py (checklist_score, category_gates, completeness)"
  },
  "scope": "Which life-safety and code checks can refuse the permit, and how failures, unverified and inapplicable checks count. Drawing metrics (updated-metrics-2026-12-11), brief metrics and category weights are unchanged.",
  "category_weights": {
@@ -36,6 +36,19 @@
   "verdicts": "Unchanged: the gate changes the score only.",
   "needs_review": "A block or block-gross check the grader could not decide (NOT_VERIFIED, not incomplete) is marked needs review: it never blocks, is left out of the score, and is listed apart for a reviewer.",
   "report_fields": "review.categories (gated), review.categories_ungated, review.gated (the gating checks by category), review.needs_review"
+ },
+ "completeness": {
+  "since": "5.3",
+  "rule": "Life-safety and code are each multiplied by the share of the brief's required spaces that are built.",
+  "built": "Matched to the requirement in design.json, drawn as an A-ROOM polygon, and with some model element over or under the polygon (the terrain does not count). Open spaces (terrace, courtyard, balcony, roof garden), stairs and ramps need nothing built. A floor at the wrong height still counts as built.",
+  "counting": "Each requirement counts at most its required number (rooms, or occupants where the brief counts people); a required fixture counts when found.",
+  "why": "A rule cannot fail on what is not there: without this, a design that builds little keeps most of its life-safety and code credit (the incomplete-evidence principle: no pass by omission).",
+  "not_scaled": [
+   "brief",
+   "drawings"
+  ],
+  "unknown": "When there is no requirement list or a module could not run, nothing is scaled.",
+  "report_fields": "review.completeness; the informative check 'required spaces of the brief that are built'"
  },
  "regulatory_review": {
   "id": "review-2026-12-12",
